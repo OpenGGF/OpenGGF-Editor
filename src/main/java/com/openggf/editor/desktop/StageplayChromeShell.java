@@ -170,7 +170,7 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
                 if (frame.workspace.recording()) frame.queue.accept(frame.workspace::stop);
                 else frame.invoke(frame.workspace.cameraMode() ? Action.RECORD_CAMERA : Action.RECORD);
             }
-            if (ImGui.isItemHovered()) ImGui.setTooltip("One take is one undo. Puppet: A/D move, W jump, release/S brake. Poser: WASD choreography. Camera: WASD/arrows pan. Q/E zoom.");
+            if (ImGui.isItemHovered()) ImGui.setTooltip("One take is one undo. Live: A/D move, W jump, release/S brake. Posed: WASD choreography. Camera: WASD/arrows pan. Q/E zoom.");
             ImGui.sameLine();
             ImGui.beginDisabled(frame.workspace.recording());
             if (ImGui.button(frame.workspace.cameraMode() ? "Camera mode ON  C" : "Direct camera  C")) frame.invoke(Action.CAMERA_MODE);
@@ -231,7 +231,7 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
                 try {
                     if (ImGui.selectable(actor.name(), actor.id().equals(frame.workspace.controller().selectedActorId()))) frame.select(actor.id());
                     boolean physical = frame.workspace.controller().document().puppets().stream().anyMatch(p -> p.actorId().equals(actor.id()));
-                    ImGui.textDisabled(gameName(actor.gameId()) + " / " + (physical ? "Puppet" : "Poser"));
+                    ImGui.textDisabled(gameName(actor.gameId()) + " / " + (physical ? "Live" : "Posed"));
                     ImGui.spacing();
                 } finally { ImGui.popID(); }
             }
@@ -302,8 +302,8 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
             } else {
                 heading("Who"); ImGui.text(actor.name());
                 boolean physical = frame.workspace.selectedActorIsPuppet();
-                heading(physical ? "Puppet / native physics" : "Poser / position and pose");
-                hint("Puppet uses native movement and abilities. Poser uses position, animation and pose keys. Placement applies at shot boundaries.");
+                heading(physical ? "Live / native physics" : "Posed / position and pose");
+                hint("Live uses native movement and abilities. Posed uses position, animation and pose keys. A Live player can switch to Posed at a key and hand back later. Placement applies at shot boundaries and hand-backs.");
                 var world = frame.workspace.previewFrame().world();
                 if (world != null) world.actors().stream().filter(a -> a.actorId().equals(actor.id())).findFirst().ifPresent(state -> {
                     frame.workspace.previewFrame().actors().stream().filter(a->a.actorId().equals(actor.id())).findFirst().ifPresent(pose->

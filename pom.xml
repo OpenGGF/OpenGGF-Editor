@@ -8,7 +8,7 @@
     <artifactId>openggf-editor</artifactId>
     <version>0.1.0-SNAPSHOT</version>
     <name>OpenGGF Editor</name>
-    <description>Desktop level editor for OpenGGF, built with Dear ImGui (prototype).</description>
+    <description>Desktop level editor for OpenGGF, built with Dear ImGui (alpha).</description>
     <url>https://github.com/OpenGGF/OpenGGF-Editor</url>
 
     <licenses>
