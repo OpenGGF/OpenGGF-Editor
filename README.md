@@ -4,7 +4,7 @@ A desktop level and scene editor for [OpenGGF](https://github.com/OpenGGF/OpenGG
 [Dear ImGui](https://github.com/ocornut/imgui) through
 [imgui-java](https://github.com/SpaiR/imgui-java).
 
-> **Status: prototype.** This is the Dear ImGui editor spike moved out of the engine so it
+> **Status: alpha.** This is the Dear ImGui desktop editor, moved out of the engine so it
 > can grow as its own application. Expect rough edges and breaking changes.
 
 OpenGGF keeps its own in-engine editor, designed for controllers and the game's look. This
@@ -84,23 +84,23 @@ dashed vertical guide mark the queried floor. Numeric inputs remain available. P
 Apply performs the normal edit. Panel positions and relative offsets stay numeric.
 
 The File menu offers **Import screenplay** and **Export screenplay**, using the same
-shot-local version-seven format as the in-engine editor and terminal tool. Import
+shot-local screenplay format as the in-engine editor and terminal tool. Import
 creates an unsaved canonical scene; refine it, save `.stageplay`, then export and
 recompile without losing supported data. Export preserves save state, undo history
 and pending authored takes. Choose a new output filename; relative assets require
 the existing scene directory. Original screenplay formatting and shot labels are
 not reconstructed.
 
-With a level open, press **F4** or choose **File → Stageplay workspace**. New actors use
-**Puppet** mode: native character physics and floor snapping. Set the initial world centre near the floor;
+With a level open, press **F4** or choose **File → Stageplay workspace**. New actors are
+**Live**: native character physics and floor snapping. Set the initial world centre near the floor;
 snapping uses the native feet/attachment sensors near that anchor. Move the playhead and
 choose **Move / jump / stop** or press **K**. A move specifies a destination and urgency
 as a fraction of native maximum speed; the character tries to reach it through actual
 acceleration and collision. Jump uses the native jump and a chosen button hold. Stop
 brakes. The inspector shows actual position and moving, arrived or blocked state.
 Choose **Direct → Plan route** for bounded planning over the set's actual
-collision terrain. Players start at shot entry; objects can also start at an
-existing visible Puppet key after explicit Free initialization. Playable routes emit native movement/jump/stop intents
+collision terrain. Players start at a shot entry or a hand-back to Live; objects can also start at an
+existing visible Held key after explicit Live initialization. Playable routes emit native movement/jump/stop intents
 and require fresh cold LIVE replay before **VERIFIED**. The viewport shows the
 selected player's or walking object's simulated path before Apply: cyan grounded
 segments, gold airborne arcs and start/goal/failure markers. Route state, the legend
@@ -109,7 +109,7 @@ remain in tooltips and F1 Help, leaving the picture clear of route text.
 Applied plans remain visible during authoring playback; a white cross marks the
 player's actual centre. The line follows camera zoom/pan and stays out of saved
 scenes, mod playback and exported films. Scene/root edits hide old plans; reopening
-a scene does not restore this temporary editor aid. Object Puppet routes use
+a scene does not restore this temporary editor aid. Held object routes use
 explicit visual clearance and speed, remain AI-free, and report **VISUAL_TERRAIN**.
 Planning runs in its own cancellable worker; review diagnostics, then apply a
 matching result as one undo step. Changed scenes, ROMs or project assets invalidate
@@ -140,8 +140,9 @@ ROM art, saved editor sets, team sizes, bindings, activation windows, film sizes
 and zoom. Completed-world resampling keeps dialogue and captions separate. The
 source picture is bounded to 4096 pixels per side and 8 MiPixels; extreme framing
 fails explicitly. Logical-ROM image windows and composites travel to isolated
-preview/export workers without joined ROM files. Formats are unpublished: only
-the current version-seven document and version-six screenplay are accepted.
+preview/export workers without joined ROM files. Formats follow the
+engine: it reads the document and screenplay versions OpenGGF 0.7 wrote and saves its
+current versions.
 
 Camera keys can follow one actor or a group, with dead zones, look-ahead, smoothing
 and offsets. Authored cameras, shake and paused director drafts are evaluated within
@@ -152,19 +153,21 @@ and slot limits still apply; the bounded route helper emits existing movement
 commands and verifies its candidate.
 
 **Space** plays or pauses; **Left / Right** steps a frame (**Shift** steps 60 frames).
-**K** opens the selected actor's Puppet actions or Poser key at the playhead. **Ctrl+Z / Ctrl+Y** undo and redo;
+**K** opens the selected actor's Live actions or Posed key at the playhead. **Ctrl+Z / Ctrl+Y** undo and redo;
 **Ctrl+S** saves and **Ctrl+Shift+S** chooses a new path. **F1** lists every Stageplay
-command. For Puppet actors, **Record actor** captures physics instructions: **A/D** directs movement,
+command. For Live actors, **Record actor** captures physics instructions: **A/D** directs movement,
 release or **S** brakes, and **W** triggers a native jump. **Space** or **Stop** finishes
 the take; one take is one undo step. Repeated preview reads and seeking use deterministic
 physics replay, without advancing the live level.
 
 In **Actor properties**, disable **Start on floor** for an airborne physical start,
-or select **POSER** for deliberate poses or coordinate choreography. **Poser** mode retains
+or select **POSED** for deliberate poses or coordinate choreography. **Posed** mode retains
 the position, animation and frame key editor and WASD position recording. Changing performance
-mode shows an undoable conversion: Puppet retains shot placements and visibility;
-Poser removes Puppet commands. Puppet placement resets only at shot boundaries;
-interior keys control visibility.
+mode shows an undoable conversion: Live retains shot placements and visibility;
+Posed removes Live actions. Live placement resets only at shot boundaries and
+hand-backs; interior keys control visibility. To pose a Live player for a moment,
+choose **Switch to Posed here** in its Live actions, then **Hand back to Live here**
+from its key menu: physics restarts from the posed key with no speed.
 
 Press **C** for camera direction. **WASD / arrows** pan, **Q / E** step integer zoom around the film
 centre (hold to repeat), and **Shift** pans faster. **K** captures the framing as a camera key; **R**
@@ -186,16 +189,16 @@ relative `.ogfproject`. Choose a cut, black/white fade or left/right wipe. Trans
 are centred on the switch frame and cannot overlap. Inserting or moving a change adds
 incoming actor and camera keys together; position those keys for the new shot. Removing
 a change keeps its keys; physical actors normalize former placement keys to visibility
-keys. Both editors use the current version-seven `.stageplay` document directly.
+keys. Both editors use the engine's current `.stageplay` document directly.
 
 **Direct → ROM object cast / clear** lists the native registry and loaded placements.
 Add a native object or released animal, or select an existing placement by its portable
-game, zone, act, layout index, object ID and subtype. **Free** runs its real native routine; arena-bound
-bosses show **Free: native arena position, anchor ignored** with the owning routine.
-Free roles require their authored source game, zone and act to match the current set.
+game, zone, act, layout index, object ID and subtype. **Live** runs its real native routine; arena-bound
+bosses show **Live: native arena position, anchor ignored** with the owning routine.
+Live roles require their authored source game, zone and act to match the current set.
 A globally admitted boss still uses its native arena coordinates when that source
-context is elsewhere; the tools do not relocate it. **Puppet** moves a visual graph
-without running its AI, and **Pose** holds authored mapping frames. Child parts follow
+context is elsewhere; the tools do not relocate it. **Held** moves a visual graph
+without running its AI, and **Posed** holds authored mapping frames. Child parts follow
 their captured parent relationships. Pure ROM animation tables may play; state-machine
 appearance remains held or authored, with exclusions shown in the inspector. Native
 timer-owned bird flap cycles animate in directed modes; walking frames tied to
