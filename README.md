@@ -333,6 +333,8 @@ GPL-3.0, the same as OpenGGF; see [LICENSE](LICENSE). Bundled third-party compon
 |---|---|
 | [imgui-java](https://github.com/SpaiR/imgui-java), including Dear ImGui | MIT |
 | [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) (`fonts/editor/NotoSans-*.ttf`) | SIL Open Font License 1.1, see `NotoSans-LICENSE.txt` |
+| [Noto Sans CJK](https://github.com/notofonts/noto-cjk) (`fonts/editor/NotoSansCJK-Medium-subset.otf`, everyday characters only) | SIL Open Font License 1.1, see `NotoSansCJK-LICENSE.txt` |
+| [Noto Sans Hebrew](https://github.com/notofonts/hebrew) (`fonts/editor/NotoSansHebrew-*.ttf`) | SIL Open Font License 1.1, see `NotoSansHebrew-LICENSE.txt` |
 | [Lucide](https://lucide.dev) icons (`fonts/editor/lucide.ttf`) | ISC, see `lucide-LICENSE.txt` |
 
 OpenGGF and this editor are independent fan projects with no affiliation with Sega. No

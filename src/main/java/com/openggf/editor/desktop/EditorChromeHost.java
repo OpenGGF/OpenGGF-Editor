@@ -38,6 +38,8 @@ public final class EditorChromeHost implements AutoCloseable {
     private ImFont body;
     private ImFont heading;
     private ImFont title;
+    private DesktopText text;
+    private Ui ui;
 
     /** Creates the context, fonts and GL objects. Requires a current GL 3.2+ core context. */
     public void init(float framebufferScale) {
@@ -51,6 +53,8 @@ public final class EditorChromeHost implements AutoCloseable {
             loadFonts(io, Math.max(1f, framebufferScale));
             EditorChromeTheme.apply(ImGui.getStyle());
             renderer.init("#version 410 core");
+            text = new DesktopText(this, Math.max(1f, framebufferScale));
+            ui = new Ui(this, text);
         } catch (RuntimeException | Error failure) {
             // close() only tears down a finished init; release the context here.
             ImGui.destroyContext();
@@ -73,10 +77,10 @@ public final class EditorChromeHost implements AutoCloseable {
         title = addFont(atlas, semiBold, TITLE_SIZE, density);
         mergeIcons(atlas, icons, TITLE_SIZE, density);
         // imgui-java 1.92.7.1 also releases Java glyph-range arrays after the JNI call.
-        // Resolve the icons synchronously instead, before the legacy backend uploads its atlas.
+        // Resolve icons and letters synchronously instead, before the legacy backend uploads its atlas.
         StringBuilder iconGlyphs = new StringBuilder(0x600);
         for (char c = '\uE000'; c <= '\uE5FF'; c++) iconGlyphs.append(c);
-        String preload = iconGlyphs.toString();
+        String preload = iconGlyphs + DesktopText.plainCharacters();
         body.calcTextSizeA(BODY_SIZE, Float.MAX_VALUE, 0, preload);
         heading.calcTextSizeA(HEADING_SIZE, Float.MAX_VALUE, 0, preload);
         title.calcTextSizeA(TITLE_SIZE, Float.MAX_VALUE, 0, preload);
@@ -104,7 +108,7 @@ public final class EditorChromeHost implements AutoCloseable {
             config.setMergeMode(true);
             config.setRasterizerDensity(density);
             config.setGlyphMinAdvanceX(size);
-            config.setGlyphOffset(0, 2f);
+            config.setGlyphOffset(0, 4f); // centres the icons on capital letters
             addFontResource(atlas, resource, size, config);
         } finally {
             config.destroy();
@@ -136,6 +140,8 @@ public final class EditorChromeHost implements AutoCloseable {
 
     public boolean isInitialized() { return initialized; }
 
+    Ui ui() { return ui; }
+    DesktopText text() { return text; }
     ImFont bodyFont() { return body; }
     ImFont headingFont() { return heading; }
     ImFont titleFont() { return title; }
@@ -153,6 +159,7 @@ public final class EditorChromeHost implements AutoCloseable {
         long now = System.nanoTime();
         io.setDeltaTime(Math.max(1e-4f, (now - lastFrameNanos) / 1e9f));
         lastFrameNanos = now;
+        text.beginFrame();
         renderer.newFrame();
         ImGui.newFrame();
     }
@@ -240,6 +247,7 @@ public final class EditorChromeHost implements AutoCloseable {
     public void close() {
         if (!initialized) return;
         initialized = false;
+        text.close();
         renderer.shutdown();
         ImGui.destroyContext();
     }

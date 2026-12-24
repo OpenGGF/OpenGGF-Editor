@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "about": "Fonts for editor text that Dear ImGui cannot draw itself, in the shape of the engine's fonts/host-fonts.json. COMPACT is body text and LABEL is headings, in pixels at 100 % display scale. ImGui sizes Noto Sans by line height, so its 15 px body is 11 px here.",
+  "faces": [
+    { "id": "noto-sans", "format": "opentype", "scripts": ["LATIN", "GREEK", "CYRILLIC"],
+      "roles": {
+        "COMPACT": { "resource": "fonts/editor/NotoSans-Medium.ttf", "pixels": 11 },
+        "LABEL": { "resource": "fonts/editor/NotoSans-Bold.ttf", "pixels": 10 } } },
+    { "id": "noto-sans-cjk", "format": "opentype", "scripts": ["HAN", "HIRAGANA", "KATAKANA", "HANGUL", "BOPOMOFO"],
+      "preferredFor": ["ja", "ko", "zh"],
+      "roles": {
+        "COMPACT": { "resource": "fonts/editor/NotoSansCJK-Medium-subset.otf", "pixels": 13 },
+        "LABEL": { "resource": "fonts/editor/NotoSansCJK-Medium-subset.otf", "pixels": 12 } } },
+    { "id": "noto-sans-arabic-ui", "format": "opentype", "scripts": ["ARABIC"],
+      "preferredFor": ["ar", "ur", "fa", "ps", "sd", "ug", "ckb"],
+      "roles": {
+        "COMPACT": { "resource": "fonts/NotoSansArabicUI-Regular.ttf", "pixels": 14 },
+        "LABEL": { "resource": "fonts/NotoSansArabicUI-Bold.ttf", "pixels": 12 } } },
+    { "id": "noto-sans-hebrew", "format": "opentype", "scripts": ["HEBREW"],
+      "preferredFor": ["he", "yi"],
+      "roles": {
+        "COMPACT": { "resource": "fonts/editor/NotoSansHebrew-Medium.ttf", "pixels": 13 },
+        "LABEL": { "resource": "fonts/editor/NotoSansHebrew-Bold.ttf", "pixels": 12 } } },
+    { "id": "noto-sans-devanagari-ui", "format": "opentype", "scripts": ["DEVANAGARI"],
+      "preferredFor": ["hi", "mr", "ne", "sa", "mai", "kok", "bho"],
+      "roles": {
+        "COMPACT": { "resource": "fonts/NotoSansDevanagariUI-Regular.ttf", "pixels": 13 },
+        "LABEL": { "resource": "fonts/NotoSansDevanagariUI-Bold.ttf", "pixels": 12 } } },
+    { "id": "noto-sans-bengali-ui", "format": "opentype", "scripts": ["BENGALI"],
+      "preferredFor": ["bn", "as"],
+      "roles": {
+        "COMPACT": { "resource": "fonts/NotoSansBengaliUI-Regular.ttf", "pixels": 13 },
+        "LABEL": { "resource": "fonts/NotoSansBengaliUI-Bold.ttf", "pixels": 12 } } },
+    { "id": "noto-sans-thai", "format": "opentype", "scripts": ["THAI"],
+      "preferredFor": ["th"],
+      "roles": {
+        "COMPACT": { "resource": "fonts/NotoSansThai-Regular.ttf", "pixels": 13 },
+        "LABEL": { "resource": "fonts/NotoSansThai-Bold.ttf", "pixels": 12 } } },
+    { "id": "unifont", "format": "hex", "resource": "fonts/unifont-18.0.01.hex.gz",
+      "ascent": 14, "descent": 2, "overlayMarks": true }
+  ]
+}
