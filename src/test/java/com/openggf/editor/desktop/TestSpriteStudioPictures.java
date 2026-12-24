@@ -69,6 +69,13 @@ class TestSpriteStudioPictures {
             bench.key(GLFW_KEY_4, GLFW_MOD_SHIFT);
             bench.frames(3);
             save(bench, at + "6-behaviour");
+            bench.click("more-settings");
+            save(bench, at + "6-more");
+            for (var choice : new SpriteStudioBehaviours.Choice[] {SpriteStudioBehaviours.Choice.SWITCH, SpriteStudioBehaviours.Choice.MAKER}) {
+                bench.session().behaviour(SpriteStudioBehaviours.choose(bench.session().creation().behaviour(), choice));
+                bench.frames(10);
+                save(bench, at + "6-" + choice);
+            }
             var session = bench.session();
             session.behaviour(SpriteStudioBehaviours.choose(session.creation().behaviour(), SpriteStudioBehaviours.Choice.TALKER));
             bench.frames(10);
@@ -76,8 +83,8 @@ class TestSpriteStudioPictures {
             bench.key(GLFW_KEY_1, GLFW_MOD_SHIFT);
             bench.key(GLFW_KEY_Z, 0);
             save(bench, at + "8-size");
-            bench.click("sizeWidth.more");
-            bench.click("sizeWidth.more");
+            bench.click("width-size.more");
+            bench.click("width-size.more");
             save(bench, at + "8-size");
             bench.key(GLFW_KEY_ESCAPE, 0);
             bench.key(GLFW_KEY_F1, 0);

@@ -195,7 +195,7 @@ final class SpriteStudioSheets {
             float w = (float) Math.floor((room - (columns - 1) * gap) / columns);
             for (Choice choice : choices) lines = Math.max(lines, ui.wrap(SpriteStudioText.behaviour(choice), w - 12).size());
             float words = lines * ui.linePitch() + 10;
-            float h = Math.clamp((float) Math.floor((ImGui.getContentRegionAvailY() - (down - 1) * gap) / down), words + 84, words + 200);
+            float h = Math.clamp((float) Math.floor((ImGui.getContentRegionAvailY() - (down - 1) * gap) / down), words + 70, words + 200);
             ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, gap, gap);
             for (Choice choice : choices) {
                 if (choice.ordinal() % columns != 0) ImGui.sameLine();
@@ -238,7 +238,11 @@ final class SpriteStudioSheets {
         // The long list repeats the short one; two settings may share a name.
         var shown = new ArrayList<>(first.stream().map(SpriteStudioBehaviours.Setting::label).toList());
         more.removeIf(setting -> shown.remove(setting.label()));
-        if (!more.isEmpty() && ui.collapsing(text("editor.project.more_settings"), false)) settings(more, behaviour, first.size());
+        if (!more.isEmpty()) {
+            boolean open = ui.collapsing(text("editor.project.more_settings"), false);
+            kit.mark("more-settings");
+            if (open) settings(more, behaviour, first.size());
+        }
         if (!(behaviour instanceof CreationBehaviour.Scenery)
                 && kit.wide("hitbox", Icon.HITBOX, text("editor.sprite_studio.edit_hitbox"), -1, false)) kit.queue.accept(() -> {
             shell.tab(Tab.DRAW);

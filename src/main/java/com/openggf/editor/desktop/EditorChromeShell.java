@@ -859,6 +859,7 @@ public final class EditorChromeShell implements AutoCloseable {
         if (ui.button(withKey(Action.SELECT_REGION_CORNER))) frame.dispatch().accept(Action.SELECT_REGION_CORNER);
         for (Action action : List.of(Action.CLEAR_REGION, Action.COPY_REGION, Action.CUT_REGION, Action.PASTE_REGION,
                 Action.DELETE_REGION, Action.FILL_REGION, Action.FLOOD_FILL)) flowAction(frame, action);
+        ImGui.spacing();
         ui.dimParagraph(text("editor.desktop.region_help"));
 
         LevelEditorController controller = frame.controller();
