@@ -1,13 +1,14 @@
 package com.openggf.editor.desktop;
 
-import com.openggf.editor.hud.SpriteStudioCommands;
 import com.openggf.editor.hud.SpriteStudioCommands.Command;
 import com.openggf.editor.hud.SpriteStudioCommands.Group;
 import com.openggf.editor.hud.SpriteStudioCommands.Tab;
 import com.openggf.editor.hud.SpriteStudioPictures.Icon;
+import com.openggf.editor.hud.SpriteStudioScene;
 import com.openggf.editor.sprite.SpriteStudioAnimations;
 import com.openggf.editor.sprite.SpriteStudioBehaviours;
 import com.openggf.editor.sprite.SpriteStudioBehaviours.Choice;
+import com.openggf.editor.sprite.SpriteStudioBehaviours.Family;
 import com.openggf.editor.sprite.SpriteStudioSession;
 import com.openggf.editor.sprite.SpriteStudioSession.Tool;
 import com.openggf.editor.sprite.SpriteStudioStarters;
@@ -29,15 +30,19 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.IntConsumer;
 
 import static com.openggf.i18n.UiMessages.text;
 
 /** The studio's other pages and sheets: starting a sprite, behaviours, canvas size, names and the cheat sheet. */
 final class SpriteStudioSheets {
-    private enum Sheet { NONE, SIZE, HELP, NAME }
+    private enum Sheet { NONE, SIZE, HELP, NAME, FILES, IMPORT, QUESTION }
+    /** A question with two answers, of which {@code no} is the safe one. Closing it answers neither. */
+    private record Question(String title, String words, Icon icon, String yes, Runnable run, String no, Runnable otherwise) { }
 
     private static final String POPUP = "##spriteSheet";
+    static final int MAX_PATH = 1024;
     private final StudioKit kit;
     private final SpriteStudioShell shell;
     private Ui ui;
@@ -48,40 +53,40 @@ final class SpriteStudioSheets {
     /** A sheet that has just opened takes the keyboard once. */
     private boolean opening;
     private int sizeWidth, sizeHeight, anchorX, anchorY = 1;
-    private String question = "";
-    private final ImString answer = new ImString(CreationDefinition.MAX_NAME * 4);
-    private boolean unanswered;
-    private Consumer<String> accept = name -> { };
+    /** What the sheet for a name or a path says over the line to type in and on its button. */
+    private String asked = "", done = "";
+    private final ImString answer = new ImString(MAX_PATH * 4);
+    private int longest;
+    /** What is wrong with the answer, in words; empty while nothing is. */
+    private String wrong = "";
+    private Function<String, String> accept = name -> null;
+    private Question question;
+    /** Whether the keyboard is on the answer that goes ahead; the safe one comes first. */
+    private boolean ahead;
     private final ImString message = new ImString(CreationBehaviour.MAX_MESSAGE * 4);
     private boolean writing;
+    /** Whether the rarer settings of a behaviour are on show. */
+    private boolean moreSettings;
+    private final SpriteStudioImports imports;
 
     SpriteStudioSheets(StudioKit kit, SpriteStudioShell shell) {
         this.kit = kit;
         this.shell = shell;
+        imports = new SpriteStudioImports(kit, shell);
     }
 
     boolean open() { return sheet != Sheet.NONE; }
     /** Whether every key belongs to the text being typed. */
     boolean typing() { return sheet == Sheet.NAME; }
-    void close() { sheet = Sheet.NONE; }
+    void close() { sheet = Sheet.NONE; imports.clear(); }
+    boolean importing() { return sheet == Sheet.IMPORT; }
 
     // ---------------------------------------------------------------- pages over the whole window
 
-    private boolean page(String id, float x, float y, float width, float height) {
-        ui = kit.ui();
-        ImGui.setNextWindowPos(x, y);
-        ImGui.setNextWindowSize(width, Math.max(1, height));
-        ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 16, 14);
-        ImGui.pushStyleColor(ImGuiCol.WindowBg, EditorChromeTheme.CANVAS_BG);
-        boolean open = ImGui.begin(id, SpriteStudioShell.FIXED_WINDOW);
-        ImGui.popStyleColor();
-        ImGui.popStyleVar();
-        return open;
-    }
-
     /** Without a project there is nowhere to keep a sprite, so the page offers to make one. */
     void offer(float x, float y, float width, float height) {
-        if (page("##spriteOffer", x, y, width, height)) {
+        ui = kit.ui();
+        if (kit.page("##spriteOffer", x, y, width, height)) {
             float w = Math.min(520, width - 40), left = x + (width - w) / 2, stage = Math.clamp(height - 200, 80, 190);
             float top = y + Math.max(14, (height - stage - 130) / 3);
             var figure = SpriteStudioStarters.library().find("robot");
@@ -89,18 +94,20 @@ final class SpriteStudioSheets {
             var list = ImGui.getWindowDrawList();
             list.addRect(left, top, left + w, top + stage, EditorChromeTheme.GRID_LINE);
             top += stage + 20;
-            top += ui.centredLines(list, x + width / 2, top, w, StudioKit.TEXT, text("editor.sprite_studio.needs_project")) + 14;
+            top += ui.centredLines(list, x + width / 2, top, w, StudioKit.TEXT, shell.workspace().painting()
+                    ? text("editor.sprite_studio.ground.needs_project") : text("editor.sprite_studio.needs_project")) + 14;
             String make = text("editor.sprite_studio.make_project");
             float button = Math.min(w, kit.wideWidth(Icon.ADD, make) + 24);
             ImGui.setCursorScreenPos(x + (width - button) / 2, top);
-            if (kit.wide("project", Icon.ADD, make, button, true)) kit.queue.accept(shell.workspace()::makeProject);
+            if (kit.wide("project", Icon.ADD, make, button, true)) kit.queue.accept(shell::makeProject);
         }
         ImGui.end();
     }
 
     /** Where a new sprite starts: something ready-made to change, or an empty canvas for one kind of thing. */
     void fresh(float x, float y, float width, float height) {
-        if (page("##spriteStart", x, y, width, height)) {
+        ui = kit.ui();
+        if (kit.page("##spriteStart", x, y, width, height)) {
             float side = Math.clamp(width * .3f, 260, 340), room = ImGui.getContentRegionAvailY();
             ImGui.pushStyleColor(ImGuiCol.ChildBg, 0);
             if (ImGui.beginChild("##starters", ImGui.getContentRegionAvailX() - side - 18, room, false)) starters();
@@ -166,8 +173,7 @@ final class SpriteStudioSheets {
             if (made != null) shell.session().tool(Tool.PENCIL);
             shell.started(made, "");
         });
-        var pictures = shell.workspace().pictureCommands();
-        if (!pictures.isEmpty() && kit.wide("picture", Icon.PICTURE, pictures.getFirst().label(), -1, false)) kit.queue.accept(pictures.getFirst().run());
+        for (String id : new String[] {"sprite.import", "sprite.looks"}) kit.wide(shell.commands().find(id), -1);
         ImGui.popStyleVar();
     }
 
@@ -181,42 +187,52 @@ final class SpriteStudioSheets {
 
     // ---------------------------------------------------------------- behaviour
 
-    /** One card for everything a sprite can do, each acted out by a little figure. */
+    /** One card for everything a sprite can do, in the engine's groups and each acted out by a little figure. */
     void behaviours() {
         ui = kit.ui();
         ImGui.setCursorPos(12, 12);
         ImGui.pushStyleColor(ImGuiCol.ChildBg, 0);
         if (ImGui.beginChild("##cards", ImGui.getContentRegionAvailX() - 8, ImGui.getContentRegionAvailY() - 8, false)) {
-            var session = shell.session();
-            Choice now = SpriteStudioBehaviours.of(session.creation().behaviour());
-            Choice[] choices = Choice.values();
-            float room = ImGui.getContentRegionAvailX(), gap = 10;
-            int columns = Math.clamp((int) ((room + gap) / 190), 2, 4), down = (choices.length + columns - 1) / columns, lines = 1;
+            float room = ImGui.getContentRegionAvailX(), gap = 10, caption = DesktopText.Size.HEADING.pixels + ImGui.getStyle().getItemSpacingY() + 4;
+            int columns = Math.clamp((int) ((room + gap) / 176), 2, 5), down = 0, lines = 1;
             float w = (float) Math.floor((room - (columns - 1) * gap) / columns);
-            for (Choice choice : choices) lines = Math.max(lines, ui.wrap(SpriteStudioText.behaviour(choice), w - 12).size());
+            for (Choice choice : Choice.values()) lines = Math.max(lines, ui.wrap(SpriteStudioText.behaviour(choice), w - 12).size());
+            for (Family family : Family.values()) down += (family.choices.size() + columns - 1) / columns;
             float words = lines * ui.linePitch() + 10;
-            float h = Math.clamp((float) Math.floor((ImGui.getContentRegionAvailY() - (down - 1) * gap) / down), words + 70, words + 200);
-            ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, gap, gap);
-            for (Choice choice : choices) {
-                if (choice.ordinal() % columns != 0) ImGui.sameLine();
-                if (ImGui.invisibleButton("##" + choice, w, h))
-                    kit.queue.accept(() -> session.behaviour(SpriteStudioBehaviours.choose(session.creation().behaviour(), choice)));
-                kit.mark("choice-" + choice);
-                if (!ImGui.isItemVisible()) continue;
-                boolean hot = ImGui.isItemHovered(), chosen = choice == now;
-                float x = ImGui.getItemRectMinX(), y = ImGui.getItemRectMinY();
-                StudioKit.plate(ImGui.getWindowDrawList(), x, y, w, h, chosen, hot);
-                var figure = SpriteStudioStarters.figure(choice);
-                kit.act(x + 3, y + 3, w - 6, h - words - 3, figure, kit.starter(figure), choice, !hot && !chosen);
-                String label = SpriteStudioText.behaviour(choice);
-                float height = ui.wrap(label, w - 12).size() * ui.linePitch() - 4;
-                ui.centredLines(ImGui.getWindowDrawList(), x + w / 2, y + h - (words + height) / 2, w - 12,
-                        hot || chosen ? StudioKit.TEXT : EditorChromeTheme.TEXT_DIM, label);
+            float h = Math.clamp((float) Math.floor((ImGui.getContentRegionAvailY() - Family.values().length * caption) / down) - gap, words + 70, words + 200);
+            for (Family family : Family.values()) {
+                ui.heading(switch (family) {
+                    case ENEMIES -> text("editor.sprite_studio.behaviours.enemies");
+                    case BLOCKS -> text("editor.sprite_studio.behaviours.blocks");
+                    case OTHERS -> text("editor.sprite_studio.behaviours.others");
+                }, EditorChromeTheme.TEXT_DIM);
+                ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, gap, gap);
+                for (int i = 0; i < family.choices.size(); i++) {
+                    if (i % columns != 0) ImGui.sameLine();
+                    behaviour(family.choices.get(i), w, h, words);
+                }
+                ImGui.popStyleVar();
+                ImGui.dummy(0, 0);
             }
-            ImGui.popStyleVar();
         }
         ImGui.endChild();
         ImGui.popStyleColor();
+    }
+
+    private void behaviour(Choice choice, float w, float h, float words) {
+        var session = shell.session();
+        if (ImGui.invisibleButton("##" + choice, w, h))
+            kit.queue.accept(() -> session.behaviour(SpriteStudioBehaviours.choose(session.creation().behaviour(), choice)));
+        kit.mark("choice-" + choice);
+        if (!ImGui.isItemVisible()) return;
+        boolean hot = ImGui.isItemHovered(), chosen = choice == SpriteStudioBehaviours.of(session.creation().behaviour());
+        float x = ImGui.getItemRectMinX(), y = ImGui.getItemRectMinY();
+        StudioKit.plate(ImGui.getWindowDrawList(), x, y, w, h, chosen, hot);
+        var figure = SpriteStudioStarters.figure(choice);
+        kit.act(x + 3, y + 3, w - 6, h - words - 3, figure, kit.starter(figure), choice, !hot && !chosen);
+        String label = SpriteStudioText.behaviour(choice);
+        float height = ui.wrap(label, w - 12).size() * ui.linePitch() - 4;
+        ui.centredLines(ImGui.getWindowDrawList(), x + w / 2, y + h - (words + height) / 2, w - 12, hot || chosen ? StudioKit.TEXT : EditorChromeTheme.TEXT_DIM, label);
     }
 
     /** The open sprite acting its behaviour, with everything that can be set about it. */
@@ -225,43 +241,74 @@ final class SpriteStudioSheets {
         var session = shell.session();
         var creation = session.creation();
         CreationBehaviour behaviour = creation.behaviour();
+        Choice now = SpriteStudioBehaviours.of(behaviour);
         float width = ImGui.getContentRegionAvailX(), height = Math.clamp(ImGui.getWindowHeight() * .32f, 110, 200);
         float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
-        kit.act(x, y, width, height, creation, shell.strip(creation), SpriteStudioBehaviours.of(behaviour), false);
+        kit.act(x, y, width, height, session, creation, shell.strip(creation));
         ImGui.getWindowDrawList().addRect(x, y, x + width, y + height, EditorChromeTheme.GRID_LINE);
         ImGui.dummy(width, height);
-        ui.title(SpriteStudioText.behaviour(SpriteStudioBehaviours.of(behaviour)));
+        ui.title(SpriteStudioText.behaviour(now));
         ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, 6, 6);
-        var first = SpriteStudioBehaviours.settings(creation, session.shown(), false);
-        settings(first, behaviour, 0);
-        var more = SpriteStudioBehaviours.settings(creation, session.shown(), true);
-        // The long list repeats the short one; two settings may share a name.
-        var shown = new ArrayList<>(first.stream().map(SpriteStudioBehaviours.Setting::label).toList());
-        more.removeIf(setting -> shown.remove(setting.label()));
-        if (!more.isEmpty()) {
-            boolean open = ui.collapsing(text("editor.project.more_settings"), false);
-            kit.mark("more-settings");
-            if (open) settings(more, behaviour, first.size());
-        }
-        if (!(behaviour instanceof CreationBehaviour.Scenery)
-                && kit.wide("hitbox", Icon.HITBOX, text("editor.sprite_studio.edit_hitbox"), -1, false)) kit.queue.accept(() -> {
+        // Rarer settings that are in use stay on show, so that nothing works in secret.
+        boolean kept = SpriteStudioBehaviours.usesMore(behaviour);
+        var settings = SpriteStudioBehaviours.settings(creation, session.library(), kept || moreSettings);
+        int index = 0;
+        for (var setting : settings) setting("setting" + index++, setting, creation);
+        if (!kept && SpriteStudioBehaviours.settings(creation, session.library(), !moreSettings).size() != settings.size()
+                && kit.wide("more-settings", moreSettings ? Icon.MINUS : Icon.PLUS, moreSettings ? text("editor.sprite_studio.fewer_settings") : text("editor.sprite_studio.more_settings"), -1, false))
+            moreSettings = !moreSettings;
+        // Decorations and makers do not touch the player.
+        if (now != Choice.SCENERY && now != Choice.MAKER && kit.wide("hitbox", Icon.HITBOX, text("editor.sprite_studio.edit_hitbox"), -1, false)) kit.queue.accept(() -> {
             shell.tab(Tab.DRAW);
             shell.tool(Tool.HITBOX);
         });
         ImGui.popStyleVar();
     }
 
-    private void settings(List<SpriteStudioBehaviours.Setting> settings, CreationBehaviour behaviour, int index) {
+    private void setting(String id, SpriteStudioBehaviours.Setting setting, CreationDefinition creation) {
         var session = shell.session();
-        for (var setting : settings) {
-            String id = "setting" + index++;
-            switch (setting.control()) {
-                case TOGGLE -> kit.toggle(id, setting.label(), setting.on(), () -> session.behaviour(setting.step().apply(1)));
-                case TEXT -> message(setting.label(), behaviour);
-                default -> kit.stepper(id, setting.label(), setting.value(), setting.control() == SpriteStudioBehaviours.Control.NUMBER ? setting.fill() : -1,
-                        by -> session.behaviour(setting.step().apply(by)));
-            }
+        switch (setting.control()) {
+            case TOGGLE -> kit.toggle(id, setting.label(), setting.on(), () -> session.behaviour(setting.step().apply(1)));
+            case TEXT -> message(setting.label(), creation.behaviour());
+            case SPRITE -> partner(id, setting, creation);
+            default -> kit.stepper(id, setting.label(), setting.value(), setting.control() == SpriteStudioBehaviours.Control.NUMBER ? setting.fill() : -1,
+                    by -> session.behaviour(setting.step().apply(by)));
         }
+    }
+
+    /** Another sprite of the project to throw, send out or make appear: every one that can be, by its picture. */
+    private void partner(String id, SpriteStudioBehaviours.Setting setting, CreationDefinition creation) {
+        var session = shell.session();
+        var partners = SpriteStudioBehaviours.partners(creation, session.library());
+        boolean ball = creation.behaviour() instanceof CreationBehaviour.Enemy && setting.label().equals(text("editor.sprite_studio.setting.throws"));
+        float width = ImGui.getContentRegionAvailX(), gap = 6, x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
+        var list = ImGui.getWindowDrawList();
+        int columns = Math.max(1, (int) ((width - 16 + gap) / 62)), rows = (partners.size() + columns) / columns, now = 0;
+        for (int i = 0; i < partners.size(); i++) if (partners.get(i).id().equals(setting.sprite())) now = i + 1;
+        float side = (width - 16 - (columns - 1) * gap) / columns, words = ui.wrap(setting.label(), width - 16).size() * ui.linePitch();
+        float top = y + 6 + words, height = 6 + words + rows * (side + gap) + 2 + ui.linePitch() + 4;
+        StudioKit.plate(list, x, y, width, height, false, false);
+        ui.lines(list, x + 8, y + 6, width - 16, StudioKit.TEXT, setting.label());
+        for (int i = 0; i <= partners.size(); i++) {
+            var sprite = i == 0 ? null : partners.get(i - 1);
+            float left = x + 8 + i % columns * (side + gap), down = top + i / columns * (side + gap);
+            int offset = i - now;
+            ImGui.setCursorScreenPos(left, down);
+            if (ImGui.invisibleButton("##" + id + "-" + i, side, side) && offset != 0) kit.queue.accept(() -> session.behaviour(setting.step().apply(offset)));
+            kit.mark(id + (sprite == null ? ".none" : "." + sprite.id()));
+            StudioKit.plate(list, left, down, side, side, i == now, ImGui.isItemHovered());
+            if (sprite != null) kit.moving(sprite, shell.strip(sprite), left + 5, down + 5, side - 10, side - 10);
+            else if (ball) {
+                var painter = kit.painter(list, left, down, side, side, 1);
+                var thrown = SpriteStudioScene.ball(painter);
+                kit.moving(thrown.sprite(), thrown.strip(), left + 14, down + 14, side - 28, side - 28);
+            } else list.addLine(left + side * .3f, down + side * .7f, left + side * .7f, down + side * .3f, Ui.faded(EditorChromeTheme.TEXT_DIM), 2);
+            ui.tooltip(sprite != null ? sprite.name() : ball ? text("editor.creation.ball") : text("editor.desktop.sprites.nothing"));
+        }
+        ui.centred(list, x + width / 2, top + rows * (side + gap) + 1, width - 16, now > 0 || ball ? StudioKit.GOLD : EditorChromeTheme.TEXT_DIM, setting.value());
+        ImGui.setCursorScreenPos(x, y);
+        ImGui.dummy(width, height);
+        if (partners.isEmpty()) ui.dimParagraph(text("editor.sprite_studio.hint.no_partner"));
     }
 
     private void message(String label, CreationBehaviour behaviour) {
@@ -274,7 +321,7 @@ final class SpriteStudioSheets {
         if (!ImGui.isItemDeactivatedAfterEdit()) return;
         String words = cut(message.get(), CreationBehaviour.MAX_MESSAGE);
         if (!words.isEmpty() && !words.equals(talker.message()))
-            kit.queue.accept(() -> shell.session().behaviour(new CreationBehaviour.Talker(words, talker.pressUp())));
+            kit.queue.accept(() -> shell.session().behaviour(new CreationBehaviour.Talker(words, talker.pressUp()).withActions(talker.actions())));
     }
 
     private static String cut(String value, int most) {
@@ -294,12 +341,33 @@ final class SpriteStudioSheets {
     void help() { if (sheet == Sheet.HELP) close(); else open(Sheet.HELP); }
 
     void rename(String title, String now, Consumer<String> done) {
-        question = title;
+        ask(title, text("editor.sprite_studio.command.rename"), now, CreationDefinition.MAX_NAME, name -> { done.accept(name); return null; });
+    }
+
+    /** Asks for a line of text. {@code done} gets it at the next tick and says what is wrong with it, or null. */
+    void ask(String title, String button, String now, int most, Function<String, String> done) {
+        asked = title;
+        this.done = button;
         answer.set(now);
-        unanswered = false;
+        longest = most;
+        wrong = "";
         accept = done;
         open(Sheet.NAME);
     }
+
+    /** Asks before something is done that is hard to take back or reaches further than it seems. */
+    void question(String title, String words, Icon icon, String yes, Runnable run, String no, Runnable otherwise) {
+        question = new Question(title, words, icon, yes, run, no, otherwise);
+        ahead = false;
+        open(Sheet.QUESTION);
+    }
+
+    void browse() { imports.browse(); open(Sheet.FILES); }
+
+    void bring(java.nio.file.Path file, boolean sprite) throws java.io.IOException { imports.read(file, sprite); open(Sheet.IMPORT); }
+
+    /** The browser, for tests that choose a file. */
+    SpriteStudioImports imports() { return imports; }
 
     private void open(Sheet next) { sheet = next; opening = true; }
 
@@ -309,7 +377,7 @@ final class SpriteStudioSheets {
         ui = kit.ui();
         ImGui.openPopup(POPUP);
         var viewport = ImGui.getMainViewport();
-        float w = Math.min(viewport.getSizeX() - 32, switch (sheet) { case SIZE -> 620; case HELP -> 1060; default -> 420; }), tall = viewport.getSizeY() - 48;
+        float w = Math.min(viewport.getSizeX() - 32, switch (sheet) { case SIZE -> 620; case HELP -> 1060; case FILES -> 720; case IMPORT -> 840; case QUESTION -> 480; default -> longest == MAX_PATH ? 720 : 420; }), tall = viewport.getSizeY() - 48;
         ImGui.setNextWindowPos(viewport.getPosX() + viewport.getSizeX() / 2, viewport.getPosY() + viewport.getSizeY() / 2, 0, .5f, .5f);
         ImGui.setNextWindowSizeConstraints(w, 0, w, tall);
         ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 18, 16);
@@ -319,7 +387,10 @@ final class SpriteStudioSheets {
         String title = switch (sheet) {
             case SIZE -> shell.commands().find("sprite.size").label();
             case HELP -> shell.commands().find("view.help").label();
-            default -> question;
+            case FILES -> text("editor.sprite_studio.import.choose");
+            case IMPORT -> text("editor.sprite_studio.import.title");
+            case QUESTION -> question.title();
+            default -> asked;
         };
         float top = ImGui.getCursorPosY(), right = ImGui.getCursorPosX() + ImGui.getContentRegionAvailX();
         if (ui.mirrored()) ImGui.setCursorPosX(ImGui.getCursorPosX() + 36);
@@ -328,17 +399,21 @@ final class SpriteStudioSheets {
         ImGui.popClipRect();
         ImGui.setCursorPos(ui.mirrored() ? 18 : right - 28, top - 4);
         boolean closes = ImGui.button(EditorIcons.X + "##close", 28, 28);
+        kit.mark("close");
         ui.tooltip(text("editor.sprite_studio.back"));
         ImGui.setCursorPosY(top + 34);
         Sheet now = sheet;
         switch (now) {
             case SIZE -> sizeSheet();
             case HELP -> cheatSheet(tall - 90);
+            case FILES -> imports.files(Math.min(420, tall - 200));
+            case IMPORT -> imports.sheet(Math.min(420, tall - 90));
+            case QUESTION -> answers();
             default -> nameSheet();
         }
         // A click beside a sheet puts it away, except while a name is being typed.
         boolean beside = now != Sheet.NAME && !opening && ImGui.isMouseClicked(0) && !ImGui.isWindowHovered(ImGuiHoveredFlags.ChildWindows | ImGuiHoveredFlags.AllowWhenBlockedByActiveItem);
-        if (closes || beside || now == Sheet.NAME && ImGui.isKeyPressed(ImGuiKey.Escape)) sheet = Sheet.NONE;
+        if (closes || beside || now == Sheet.NAME && ImGui.isKeyPressed(ImGuiKey.Escape)) close();
         opening = false;
         if (sheet == Sheet.NONE) ImGui.closeCurrentPopup();
         ImGui.endPopup();
@@ -347,19 +422,36 @@ final class SpriteStudioSheets {
     private void nameSheet() {
         if (opening) ImGui.setKeyboardFocusHere();
         ImGui.setNextItemWidth(-1);
-        boolean done = ui.input("##name", answer, "", ImGuiInputTextFlags.EnterReturnsTrue | ImGuiInputTextFlags.AutoSelectAll);
-        if (unanswered) ui.colored(EditorChromeTheme.WARNING, text("editor.sprite_studio.needs_text"));
-        String label = text("editor.sprite_studio.command.rename");
-        float width = kit.wideWidth(Icon.RENAME, label) + 16;
+        boolean entered = ui.input("##name", answer, "", ImGuiInputTextFlags.EnterReturnsTrue | ImGuiInputTextFlags.AutoSelectAll);
+        kit.mark("answer");
+        if (!wrong.isEmpty()) ui.paragraph(wrong, EditorChromeTheme.WARNING);
+        float width = kit.wideWidth(null, done) + 24;
         ImGui.setCursorPosX(ImGui.getCursorPosX() + ImGui.getContentRegionAvailX() - width);
-        done |= kit.wide("accept", Icon.RENAME, label, width, true);
-        if (!done) return;
-        String name = cut(answer.get(), CreationDefinition.MAX_NAME);
-        unanswered = name.isEmpty();
-        if (unanswered) { opening = true; return; }
+        entered |= kit.wide("accept", null, done, width, true);
+        if (!entered) return;
+        String name = cut(answer.get(), longest);
+        if (name.isEmpty()) { wrong = text("editor.sprite_studio.needs_text"); opening = true; return; }
         var chosen = accept;
-        kit.queue.accept(() -> chosen.accept(name));
-        sheet = Sheet.NONE;
+        kit.queue.accept(() -> {
+            String problem = chosen.apply(name);
+            if (problem == null) { if (accept == chosen) close(); }
+            else { wrong = problem; opening = true; }
+        });
+    }
+
+    /** Two answers. The safe one stands first and has the keyboard. */
+    private void answers() {
+        ui.paragraph(question.words());
+        ImGui.dummy(0, 4);
+        float gap = 8, width = (float) Math.floor((ImGui.getContentRegionAvailX() - gap) / 2);
+        if (!opening && (ImGui.isKeyPressed(ImGuiKey.LeftArrow) || ImGui.isKeyPressed(ImGuiKey.RightArrow) || ImGui.isKeyPressed(ImGuiKey.Tab))) ahead = !ahead;
+        boolean no = kit.wide("no", null, question.no(), width, !ahead);
+        ImGui.sameLine(0, gap);
+        boolean yes = kit.wide("yes", question.icon(), question.yes(), width, ahead), enter = !opening && ImGui.isKeyPressed(ImGuiKey.Enter, false);
+        if (!yes && !no && !enter) return;
+        Runnable answer = yes || !no && ahead ? question.run() : question.otherwise();
+        close();
+        kit.queue.accept(answer);
     }
 
     private void sizeSheet() {
@@ -435,6 +527,8 @@ final class SpriteStudioSheets {
                 new Hint("Shift", text("editor.sprite_studio.help.straight")))));
         for (Group group : new Group[] {Group.TOOLS, Group.PICTURE, Group.FRAMES, Group.SPRITE, Group.VIEW}) {
             var hints = new ArrayList<Hint>();
+            if (group == Group.TOOLS && !shell.commands().offered("tool.pencil") && shell.ground() != null) hints.add(new Hint("1-6", text("editor.sprite_studio.ground.pieces")));
+            if (group == Group.SPRITE && shell.look() != null) hints.add(new Hint("A", text("editor.sprite_studio.look.show")));
             for (Command command : shell.commands().all())
                 if (command.group() == group && !command.key().isEmpty() && SpriteStudioShell.offered(command)) hints.add(new Hint(command.key(), command.label()));
             if (group == Group.VIEW) {
@@ -442,7 +536,7 @@ final class SpriteStudioSheets {
                 hints.add(new Hint("Enter", text("editor.sprite_studio.help.draw")));
                 hints.add(new Hint("Esc", text("editor.sprite_studio.help.back")));
             }
-            blocks.add(new Block(SpriteStudioCommands.name(group), hints));
+            if (!hints.isEmpty()) blocks.add(new Block(shell.groupName(group), hints));
         }
         float room = ImGui.getContentRegionAvailX() - 14, gap = 26;
         int columns = room > 900 ? 3 : room > 560 ? 2 : 1;

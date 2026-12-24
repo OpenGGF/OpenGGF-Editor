@@ -7,7 +7,9 @@ import com.openggf.editor.hud.SpriteStudioPictures.Icon;
 import com.openggf.editor.hud.SpriteStudioPictures.Strip;
 import com.openggf.editor.hud.SpriteStudioScene;
 import com.openggf.editor.sprite.SpriteStudioAnimations;
+import com.openggf.editor.sprite.SpriteStudioBehaviours;
 import com.openggf.editor.sprite.SpriteStudioBehaviours.Choice;
+import com.openggf.editor.sprite.SpriteStudioSession;
 import com.openggf.editor.sprite.SpriteStudioStarters;
 import com.openggf.level.objects.creation.CreationDefinition;
 import com.openggf.level.objects.creation.CreationDefinition.Role;
@@ -30,18 +32,14 @@ final class StudioKit implements AutoCloseable {
     /** Runs edits at the next editor tick. */
     Consumer<Runnable> queue = Runnable::run;
     long tick;
-    /** Esc was pressed over an open menu or list; whichever is open closes itself in the next frame. */
-    boolean dismiss;
-
-    /** Call at the start of an open menu, list or popup. */
-    void popup() { if (dismiss) ImGui.closeCurrentPopup(); }
-
-    /** Where each control was last drawn, for tests that press them; null while nobody asks. */
+    /** Where the middle of each control in view was last drawn, for tests that press them; null while nobody asks. */
     java.util.Map<String, float[]> seen;
 
     /** Notes where the control just added lies. */
     void mark(String id) {
-        if (seen != null && ImGui.isItemVisible()) seen.put(id, new float[] {(ImGui.getItemRectMinX() + ImGui.getItemRectMaxX()) / 2, (ImGui.getItemRectMinY() + ImGui.getItemRectMaxY()) / 2});
+        if (seen == null) return;
+        float x = (ImGui.getItemRectMinX() + ImGui.getItemRectMaxX()) / 2, y = (ImGui.getItemRectMinY() + ImGui.getItemRectMaxY()) / 2;
+        if (ImGui.isRectVisible(x - 1, y - 1, x + 1, y + 1)) seen.put(id, new float[] {x, y});
     }
 
     StudioKit(EditorChromeHost host) { this.host = host; }
@@ -84,21 +82,26 @@ final class StudioKit implements AutoCloseable {
     }
 
     /** Room for the names under tiles this wide: a second line when one of them needs it. */
-    float names(java.util.List<CreationDefinition> sprites, float w) {
+    float names(java.util.List<String> names, float w) {
         int lines = 1;
-        for (var sprite : sprites) lines = Math.max(lines, Math.min(2, ui().wrap(sprite.name(), w - 8).size()));
+        for (String name : names) lines = Math.max(lines, Math.min(2, ui().wrap(name, w - 8).size()));
         return lines * ui().linePitch() + 5;
     }
 
     /** Draws a sprite and its name into the control just added. */
-    void tile(CreationDefinition sprite, Strip strip, float w, float h, float words, boolean chosen) {
-        Ui ui = ui();
+    void tile(CreationDefinition sprite, Strip strip, String name, float w, float h, float words, boolean chosen) {
         float x = ImGui.getItemRectMinX(), y = ImGui.getItemRectMinY();
         var list = ImGui.getWindowDrawList();
         plate(list, x, y, w, h, chosen, ImGui.isItemHovered());
         list.addRectFilled(x + 4, y + 4, x + w - 4, y + h - words, TILE, 3);
         moving(sprite, strip, x + 7, y + 7, w - 14, h - words - 10);
-        var rows = ui.wrap(sprite.name(), w - 8);
+        name(list, name, x, y, w, h, words, chosen);
+    }
+
+    /** The name in the {@code words} pixels at the bottom of a tile. */
+    void name(ImDrawList list, String name, float x, float y, float w, float h, float words, boolean chosen) {
+        Ui ui = ui();
+        var rows = ui.wrap(name, w - 8);
         int shown = Math.min(rows.size(), (int) (words / ui.linePitch())), color = chosen ? TEXT : EditorChromeTheme.TEXT_DIM;
         float line = y + h - words + (words - shown * ui.linePitch() + 4) / 2;
         for (int i = 0; i < shown; i++) ui.centred(list, x + w / 2, line + i * ui.linePitch(), w - 8, color,
@@ -143,7 +146,29 @@ final class StudioKit implements AutoCloseable {
         SpriteStudioScene.act(painter, painter.area(), creation, strip, choice, tick, still);
     }
 
+    /** The same for a sprite of the project, which throws or sends out what it really does. */
+    void act(float x, float y, float w, float h, SpriteStudioSession session, CreationDefinition creation, Strip strip) {
+        var painter = painter(ImGui.getWindowDrawList(), x, y, w, h, stageSize(w));
+        SpriteStudioScene.act(painter, painter.area(), creation, strip, SpriteStudioBehaviours.of(creation.behaviour()), tick, false,
+                SpriteStudioScene.sent(painter, session, creation));
+    }
+
+    /** The gold corner on a picture that is no longer the game's own. */
+    static void corner(ImDrawList list, float right, float top) { list.addTriangleFilled(right - 14, top, right, top, right, top + 14, Ui.faded(GOLD)); }
+
     // ---------------------------------------------------------------- controls
+
+    /** A page over the whole work area; close it with {@link ImGui#end()}. */
+    boolean page(String id, float x, float y, float width, float height) {
+        ImGui.setNextWindowPos(x, y);
+        ImGui.setNextWindowSize(width, Math.max(1, height));
+        ImGui.pushStyleVar(imgui.flag.ImGuiStyleVar.WindowPadding, 16, 14);
+        ImGui.pushStyleColor(ImGuiCol.WindowBg, EditorChromeTheme.CANVAS_BG);
+        boolean open = ImGui.begin(id, SpriteStudioShell.FIXED_WINDOW);
+        ImGui.popStyleColor();
+        ImGui.popStyleVar();
+        return open;
+    }
 
     static String withKey(String label, String key) { return key.isEmpty() ? label : label + "  (" + key + ")"; }
 
@@ -176,6 +201,14 @@ final class StudioKit implements AutoCloseable {
     static final float WIDE = 32;
 
     float wideWidth(Icon icon, String label) { return ui().width(label) + (icon == null ? 28 : 28 + 32); }
+
+    /** A wide button for a studio command. */
+    void wide(Command command, float width) {
+        ImGui.beginDisabled(!command.enabled().getAsBoolean());
+        if (wide(command.id(), command.icon(), command.label(), width, false)) queue.accept(command.run());
+        ImGui.endDisabled();
+        if (!command.key().isEmpty()) ui().tooltip(withKey(command.label(), command.key()));
+    }
 
     /** A button with an icon and words; the page's main action is gold. Its words wrap when it is narrow. */
     boolean wide(String id, Icon icon, String label, float width, boolean gold) {
@@ -266,6 +299,22 @@ final class StudioKit implements AutoCloseable {
         float at = mirrored ? x + 8 : x + width - 46;
         list.addRectFilled(at, middle - 9, at + 38, middle + 9, Ui.faded(on ? EditorChromeTheme.SAVED : EditorChromeTheme.GRID_LINE), 9);
         list.addCircleFilled(on ? at + 29 : at + 9, middle, 6.5f, Ui.faded(on ? TEXT : EditorChromeTheme.TEXT_DIM));
+    }
+
+    /** One of several answers, with a dot in the one that counts. */
+    void choice(String id, String label, boolean on, Runnable choose) {
+        Ui ui = ui();
+        float width = ImGui.getContentRegionAvailX(), room = width - 42, words = ui.wrap(label, room).size() * ui.linePitch(), height = Math.max(32, words + 14);
+        if (ImGui.invisibleButton("##" + id, width, height)) queue.accept(choose);
+        mark(id);
+        float x = ImGui.getItemRectMinX(), y = ImGui.getItemRectMinY(), middle = y + height / 2;
+        var list = ImGui.getWindowDrawList();
+        plate(list, x, y, width, height, on, ImGui.isItemHovered());
+        boolean mirrored = ui.mirrored();
+        float dot = mirrored ? x + width - 17 : x + 17;
+        list.addCircle(dot, middle, 7, Ui.faded(on ? TEXT : EditorChromeTheme.TEXT_DIM), 0, 1.5f);
+        if (on) list.addCircleFilled(dot, middle, 4, Ui.faded(TEXT));
+        ui.lines(list, mirrored ? x + 8 : x + 34, y + (height - words + 4) / 2, room, Ui.faded(on ? TEXT : EditorChromeTheme.TEXT_DIM), label);
     }
 
     /** A key and what it does, for the status bar and the cheat sheet. Returns the width used. */

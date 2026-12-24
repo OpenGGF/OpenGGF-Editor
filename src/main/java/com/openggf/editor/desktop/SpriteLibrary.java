@@ -44,12 +44,15 @@ final class SpriteLibrary implements AutoCloseable {
         List<CreationDefinition> sprites = session == null ? List.of() : session.shown().creations().stream()
                 .filter(sprite -> query.isEmpty() || sprite.name().toLowerCase(UiMessages.locale()).contains(query)).toList();
         if (!query.isEmpty() && sprites.isEmpty()) return;
-        if (query.isEmpty() && kit.wide("studio", Icon.PENCIL, text("editor.sprite_studio.title"), -1, false)) edits.accept(studio::activate);
+        if (query.isEmpty()) {
+            if (kit.wide("studio", Icon.PENCIL, text("editor.sprite_studio.title"), -1, false)) edits.accept(studio::activate);
+            if (kit.wide("looks", Icon.LOOK, text("editor.sprite_studio.command.looks"), -1, false)) edits.accept(studio::activateLooks);
+        }
         if (!sprites.isEmpty() && ui.collapsing(text("editor.sprite_studio.gallery"), true)) {
             kit.pictures().retainSprites(session);
             float gap = 8, room = ImGui.getContentRegionAvailX();
             int columns = Math.max(1, (int) ((room + gap) / 96)), at = 0;
-            float w = (room - (columns - 1) * gap) / columns, words = kit.names(sprites, w), h = Math.min(w, 96) + words;
+            float w = (room - (columns - 1) * gap) / columns, words = kit.names(sprites.stream().map(CreationDefinition::name).toList(), w), h = Math.min(w, 96) + words;
             String brush = KEY.equals(controller.objectPalette().selectedObjectKey()) ? controller.objectPalette().creationId() : null;
             ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, gap, gap);
             for (var sprite : sprites) {
@@ -72,10 +75,11 @@ final class SpriteLibrary implements AutoCloseable {
         kit.mark("library-" + id);
         if (chosen && !id.equals(revealed)) ImGui.setScrollHereY();
         if (ImGui.isItemHovered() && ImGui.isMouseDoubleClicked(ImGuiMouseButton.Left)) edits.accept(() -> open(studio, id));
-        if (ImGui.isItemVisible()) kit.tile(sprite, kit.pictures().sprite(session, sprite), w, h, words, chosen);
+        if (ImGui.isItemVisible()) kit.tile(sprite, kit.pictures().sprite(session, sprite), sprite.name(), w, h, words, chosen);
         if (!ImGui.isPopupOpen("##about")) kit.ui().tooltip(sprite.name() + "\n" + behaviour(sprite) + "\n" + text("editor.desktop.sprites.library_tip"));
         if (ImGui.isItemClicked(ImGuiMouseButton.Right)) ImGui.openPopup("##about");
         if (ImGui.beginPopup("##about")) {
+            kit.ui().popup();
             if (kit.ui().menuItem(text("editor.sprite_studio.command.place"), "")) edits.accept(() -> controller.selectCreationBrush(id));
             if (kit.ui().menuItem(text("editor.desktop.sprites.open"), "")) edits.accept(() -> open(studio, id));
             ImGui.endPopup();
@@ -87,7 +91,7 @@ final class SpriteLibrary implements AutoCloseable {
 
     private static void open(SpriteStudioWorkspace studio, String id) {
         studio.activate();
-        if (studio.session() != null) studio.session().open(id);
+        if (studio.session() != null) studio.open(id);
     }
 
     /** One of the project's sprites, or null. */

@@ -168,6 +168,7 @@ public final class EditorChromeHost implements AutoCloseable {
     public void endFrameAndRender() {
         requireInitialized();
         ImGui.render();
+        ui.dismiss = false;
         renderer.renderDrawData(ImGui.getDrawData());
     }
 
@@ -190,6 +191,18 @@ public final class EditorChromeHost implements AutoCloseable {
 
     public void onChar(int codepoint) {
         if (initialized) ImGui.getIO().addInputCharacter(codepoint);
+    }
+
+    /**
+     * Lets go of everything that is held. A key or button that goes down here and comes up while a playtest or one of
+     * the engine's pages has the window would otherwise stay down for good.
+     */
+    public void letGo() {
+        if (!initialized) return;
+        ImGuiIO io = ImGui.getIO();
+        io.clearEventsQueue();
+        io.clearInputKeys();
+        io.clearInputMouse();
     }
 
     public void onFocus(boolean focused) {

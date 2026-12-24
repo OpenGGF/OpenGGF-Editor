@@ -1,5 +1,6 @@
 package com.openggf.editor.desktop;
 
+import com.openggf.editor.sprite.SpriteStudioBehaviours;
 import com.openggf.editor.sprite.SpriteStudioPalettes;
 import com.openggf.editor.sprite.SpriteStudioSession.Tool;
 import com.openggf.i18n.UiMessages;
@@ -10,7 +11,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -161,6 +165,98 @@ class TestSpriteStudio {
         assertEquals(time, session.animation().steps().get(1).duration());
     }
 
+    /** Sets the red of the colour in hand by a click on its slider and returns the level that was meant. */
+    private int red(int level) {
+        float[] bar = bench.spot("channel0"), first = bench.spot("color0"), last = bench.spot("color7");
+        float width = (last[0] - first[0]) * 8 / 7;
+        bench.point(bar[0] - width / 2 + (level + .5f) * width / 8, bar[1]);
+        bench.mouse(LEFT, true);
+        bench.mouse(LEFT, false);
+        return level;
+    }
+
+    @Test void coloursThatOtherSpritesHaveTooAreOnlyChangedAfterAnAnswer() {
+        start("snail");
+        var session = bench.session();
+        String first = session.creation().id();
+        bench.key(GLFW_KEY_J, GLFW_MOD_CONTROL);
+        String second = session.creation().id();
+        assertNotEquals(first, second);
+        bench.click("color5");
+        int[] before = session.colors();
+        int now = SpriteStudioPalettes.level(before[5], 0), other = now < 4 ? 7 : 0;
+
+        red(now);
+        assertFalse(bench.shows("yes"), "Pointing at the level it has already is no change");
+        red(other);
+        assertArrayEquals(before, session.colors(), "Nothing changes before the answer");
+        bench.click("close");
+        assertArrayEquals(before, session.colors(), "Closing the question answers neither");
+        assertEquals(session.library().find(first).palette(), session.creation().palette());
+
+        red(other);
+        bench.click("no");
+        assertEquals(other, SpriteStudioPalettes.level(session.colors()[5], 0));
+        assertNotEquals(session.library().find(first).palette(), session.creation().palette(), "Only this sprite has the new colour");
+        bench.key(GLFW_KEY_Z, GLFW_MOD_CONTROL);
+        assertArrayEquals(before, session.colors(), "The answer and the change are one thing to undo");
+
+        red(other);
+        bench.click("yes");
+        assertEquals(other, SpriteStudioPalettes.level(session.colors()[5], 0));
+        assertEquals(session.library().find(first).palette(), session.creation().palette());
+        red(now);
+        assertFalse(bench.shows("yes"), "All of them was the answer, so it is not asked again");
+        assertArrayEquals(before, session.colors());
+    }
+
+    @Test void escGivesUpWhatAHeldButtonIsDoing() {
+        start("snail");
+        var session = bench.session();
+        var drawn = session.creation().frames().getFirst();
+        bench.pointAt(2, 2);
+        bench.mouse(LEFT, true);
+        bench.pointAt(9, 9);
+        bench.key(GLFW_KEY_ESCAPE, 0);
+        bench.pointAt(12, 4);
+        bench.mouse(LEFT, false);
+        assertEquals(drawn, session.creation().frames().getFirst());
+        bench.key(GLFW_KEY_G, 0);
+        bench.pointAt(0, 0);
+        bench.mouse(LEFT, true);
+        assertNotEquals(drawn, session.creation().frames().getFirst());
+        bench.key(GLFW_KEY_ESCAPE, 0);
+        bench.mouse(LEFT, false);
+        assertEquals(drawn, session.creation().frames().getFirst(), "A fill is taken back while its button is still down");
+
+        bench.click("color5");
+        int word = session.colors()[5];
+        float[] bar = bench.spot("channel0");
+        bench.point(bar[0] - 140, bar[1]);
+        bench.mouse(LEFT, true);
+        bench.point(bar[0] + 140, bar[1]);
+        assertNotEquals(word, session.colors()[5]);
+        bench.key(GLFW_KEY_ESCAPE, 0);
+        assertEquals(word, session.colors()[5]);
+        bench.point(bar[0] - 100, bar[1]);
+        bench.mouse(LEFT, false);
+        assertEquals(word, session.colors()[5], "The rest of the way does nothing");
+        assertTrue(bench.workspace.active());
+    }
+
+    @Test void nothingChangesOutOfSightOnTheBehaviourPage() {
+        start("snail");
+        var session = bench.session();
+        int color = session.color();
+        bench.key(GLFW_KEY_4, GLFW_MOD_SHIFT);
+        bench.key(GLFW_KEY_7, 0);
+        assertEquals(color, session.color());
+        assertEquals(UiMessages.text("editor.sprite_studio.toast.no_picture"), bench.chrome.spriteStudio().said());
+        var drawn = session.creation();
+        bench.key(GLFW_KEY_T, 0);
+        assertEquals(drawn, session.creation());
+    }
+
     @Test void behavioursArePickedAndSetOnTheirPage() {
         start("snail");
         bench.key(GLFW_KEY_4, GLFW_MOD_SHIFT);
@@ -198,6 +294,119 @@ class TestSpriteStudio {
         assertEquals(id, bench.brush);
         assertFalse(bench.workspace.active());
         assertEquals(id, bench.document.creations().creations().getFirst().id(), "The sprite is in the project");
+    }
+
+    @Test void aSpriteThatStandsInTheLevelIsOnlyDeletedWhenTheCreatorSaysSo() {
+        bench.document = StudioBench.ground();
+        bench.frames(3);
+        start("gem");
+        String id = bench.session().creation().id();
+        bench.editLevel();
+        for (int i = 0; i < 2; i++) {
+            bench.controller.selectCreationBrush(id);
+            bench.controller.setWorldCursor(new com.openggf.game.session.EditorCursorState(100 + 40 * i, 100));
+            bench.controller.placeObjectSpawnAtCursor();
+        }
+        assertEquals(2, bench.workspace.placed(id));
+        bench.key(GLFW_KEY_DELETE, GLFW_MOD_CONTROL);
+        bench.key(GLFW_KEY_ENTER, 0);
+        assertNotNull(bench.session().library().find(id), "The first answer keeps it");
+        bench.key(GLFW_KEY_DELETE, GLFW_MOD_CONTROL);
+        bench.click("yes");
+        assertNull(bench.session().library().find(id));
+        assertEquals(0, bench.workspace.placed(id));
+        assertTrue(bench.shows("starter-crate"), "Without a sprite the studio offers to start one");
+        bench.key(GLFW_KEY_Z, GLFW_MOD_CONTROL);
+        assertEquals(2, bench.workspace.placed(id), "Undo puts it back where it stood");
+        assertEquals(id, bench.session().creation().id());
+        assertFalse(bench.shows("starter-crate"), "and shows it");
+
+        // So do the other ways to lose a sprite that stands in the level.
+        bench.key(GLFW_KEY_Y, GLFW_MOD_CONTROL);
+        assertEquals(2, bench.workspace.placed(id));
+        bench.click("yes");
+        assertEquals(0, bench.workspace.placed(id));
+        assertNull(bench.session().library().find(id));
+        start("crate");
+        String crate = bench.session().creation().id();
+        bench.controller.selectCreationBrush(crate);
+        bench.controller.placeObjectSpawnAtCursor();
+        bench.key(GLFW_KEY_Z, GLFW_MOD_CONTROL);
+        assertTrue(bench.shows("no"));
+        bench.click("no");
+        assertNotNull(bench.session().library().find(crate));
+    }
+
+    @Test void aSpriteThatIsThrownIsNamedBeforeItIsDeleted() {
+        start("gem");
+        String gem = bench.session().creation().id();
+        bench.key(GLFW_KEY_N, GLFW_MOD_CONTROL);
+        start("snail");
+        String snail = bench.session().creation().id();
+        bench.session().behaviour(SpriteStudioBehaviours.choose(bench.session().creation().behaviour(), SpriteStudioBehaviours.Choice.MAKER));
+        bench.key(GLFW_KEY_4, GLFW_MOD_SHIFT);
+        int setting = 0;
+        while (!bench.shows("setting" + setting + "." + gem)) assertTrue(++setting < 12, "A maker lets a creator choose what it sends out by its picture");
+        bench.click("setting" + setting + "." + gem);
+        assertEquals(List.of(snail), bench.session().library().usersOf(gem).stream().map(user -> user.id()).toList());
+        bench.click("sprite-" + gem);
+        bench.key(GLFW_KEY_DELETE, GLFW_MOD_CONTROL);
+        assertTrue(bench.shows("yes"));
+        bench.click("yes");
+        assertNull(bench.session().library().find(gem));
+    }
+
+    @Test void aPictureComesInFromAFileAndGoesOutAgain(@TempDir Path folder) throws Exception {
+        start("gem");
+        var gem = bench.session().creation();
+        bench.key(GLFW_KEY_E, GLFW_MOD_CONTROL);
+        bench.frames(2);
+        Path file = folder.resolve("My gem.png");
+        answer(file.toString());
+        assertTrue(Files.isRegularFile(file));
+        bench.key(GLFW_KEY_E, GLFW_MOD_CONTROL);
+        bench.frames(2);
+        answer(file.toString());
+        assertTrue(bench.shows("accept"), "A file that is there is never written over");
+        bench.key(GLFW_KEY_ESCAPE, 0);
+
+        bench.key(GLFW_KEY_O, GLFW_MOD_CONTROL);
+        bench.chrome.spriteStudio().sheets().imports().visit(folder);
+        for (int i = 0; i < 200 && !bench.shows("file-My gem.png"); i++) Thread.sleep(10);
+        bench.click("file-My gem.png");
+        assertTrue(bench.shows("into"));
+        bench.click("add");
+        assertEquals(2, bench.session().library().creations().size());
+        var copy = bench.session().creation();
+        assertNotEquals(gem.id(), copy.id());
+        assertEquals(gem.width(), copy.width());
+        assertFalse(bench.shows("add"), "The sheet closes by itself");
+
+        // A shared sprite, dropped onto the window.
+        bench.key(GLFW_KEY_S, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT);
+        bench.frames(2);
+        Path shared = folder.resolve("gem.ogfsprite");
+        answer(shared.toString());
+        assertTrue(Files.isRegularFile(shared));
+        assertTrue(bench.workspace.drop(List.of(shared)));
+        bench.frames(3);
+        bench.click("add");
+        assertEquals(3, bench.session().library().creations().size());
+
+        // Something that is no picture is turned down in words, and the studio goes on.
+        Path broken = Files.writeString(folder.resolve("broken.png"), "not a picture");
+        assertTrue(bench.workspace.drop(List.of(broken)));
+        bench.frames(3);
+        assertFalse(bench.shows("add"));
+        assertNotNull(bench.spot("tool.pencil"));
+    }
+
+    /** Writes a line over the one that is in the sheet and accepts it. */
+    private void answer(String line) {
+        bench.key(GLFW_KEY_A, GLFW_MOD_CONTROL);
+        bench.type(line);
+        bench.key(GLFW_KEY_ENTER, 0);
+        bench.frames(2);
     }
 
     @Test void withoutAProjectTheStudioOffersToMakeOne() {

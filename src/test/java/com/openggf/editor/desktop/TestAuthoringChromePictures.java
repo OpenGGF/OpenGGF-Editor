@@ -147,6 +147,10 @@ class TestAuthoringChromePictures {
                 @Override public void selectBrush(String creationId) { controller.selectCreationBrush(creationId); }
                 @Override public void status(String message) { controller.setStatus(message); }
                 @Override public com.openggf.level.Palette levelPalette(int line) { return level.getPalette(line); }
+                @Override public void execute(EditorCommand command) { controller.executeCommand(command); }
+                @Override public com.openggf.level.objects.ObjectSpawn chosen() { return controller.selectedObjectSpawn(); }
+                @Override public com.openggf.editor.EditorStockObjectPalette stockObjects() { return controller.objectPaletteOrNull(); }
+                @Override public com.openggf.editor.ground.GroundSession.Editor ground() { return controller.ground(); }
             });
             EditorCommandPalette.forController(controller).setHostCommands(workspace::fileCommands);
             try (var chrome = new ImGuiEditorChrome()) {
@@ -205,6 +209,18 @@ class TestAuthoringChromePictures {
                 for (int frame = 0; frame < 4; frame++) render(chrome, controller);
                 assertEquals("openggf:camera-zone", controller.selectedObjectSpawn().objectKey());
                 capture("camera-gizmo");
+
+                // The way of a playtest and the place a level check jumped to, over the level and switched off again.
+                var trail = workspace.playtestTrail();
+                trail.beginRun();
+                for (int step = 0; step < 24; step++) trail.record(monitor.x() - 24 + step * 8, monitor.y() - (step < 8 || step > 18 ? 0 : 40 - Math.abs(13 - step) * 6),
+                        step >= 8 && step <= 18, step == 8 ? -1024 : 0, false, step == 23, false);
+                controller.flashWorldSpot(monitor.x() + 160, monitor.y() - 8);
+                int left = controller.flashSpotFrames();
+                for (int frame = 0; frame < 4; frame++) render(chrome, controller);
+                assertEquals(left - 4, controller.flashSpotFrames(), "the beacon fades on its own");
+                capture("playtest-trail");
+                trail.clear();
 
                 for (var starter : SpriteStudioStarters.library().creations()) SpriteStudioStarters.create(studio.session(), starter);
                 controller.setWorldCursor(new EditorCursorState(monitor.x() + 40, monitor.y() - 40));

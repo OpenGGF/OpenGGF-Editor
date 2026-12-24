@@ -1,6 +1,5 @@
 package com.openggf.editor.desktop;
 
-import com.openggf.editor.hud.SpriteStudioCommands.Command;
 import com.openggf.editor.hud.SpriteStudioPictures.Icon;
 import com.openggf.editor.sprite.SpriteStudioPalettes;
 import com.openggf.editor.sprite.SpriteStudioSession;
@@ -23,6 +22,8 @@ final class SpriteStudioColours {
     private static final float SWATCH = 30, BAR = 18, GAP = 4;
     private static final String[] PICTURE = {"edit.cut", "edit.copy", "edit.paste", "edit.clear", "edit.all", "edit.deselect",
             "edit.flip_h", "edit.flip_v", "edit.rotate", "sprite.size"};
+    private static final String[] LOOK = {"edit.cut", "edit.copy", "edit.paste", "edit.clear", "edit.all", "edit.deselect",
+            "edit.flip_h", "edit.flip_v", "edit.rotate", "sprite.import"};
 
     private final StudioKit kit;
     private final SpriteStudioShell shell;
@@ -31,6 +32,8 @@ final class SpriteStudioColours {
     private Blend blend = Blend.NONE;
     private boolean keepClose = true;
     private int sent = -1;
+    /** A slider is held; and it was given up or brought up a question, so the rest of its way does nothing. */
+    private boolean sliding, over;
 
     SpriteStudioColours(StudioKit kit, SpriteStudioShell shell) {
         this.kit = kit;
@@ -48,9 +51,10 @@ final class SpriteStudioColours {
         blend = Blend.NONE;
         if (waiting == Blend.NONE || index == from || index == 0) return false;
         switch (waiting) {
-            case COPY -> now.copyColor(from, index, shell.paletteName());
+            case COPY -> shell.recolour(() -> now.copyColor(from, index, shell.paletteName()));
+            // Every sprite with these colours looks the same afterwards.
             case SWAP -> now.swapColors(from, index, shell.paletteName());
-            default -> now.ramp(from, index, shell.paletteName());
+            default -> shell.recolour(() -> now.ramp(from, index, shell.paletteName()));
         }
         return true;
     }
@@ -59,10 +63,11 @@ final class SpriteStudioColours {
         ui = kit.ui();
         session = shell.session();
         var creation = session.creation();
-        float width = ImGui.getContentRegionAvailX(), height = Math.clamp(ImGui.getWindowHeight() - 510, 104, 190);
+        boolean look = shell.look() != null;
+        float width = ImGui.getContentRegionAvailX(), height = Math.clamp(ImGui.getWindowHeight() - (look ? 590 : 510), 104, 190);
         float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
         int frame = shell.playingFrame();
-        kit.show(x, y, width, height, creation, shell.strip(creation), frame, frame == session.frame());
+        kit.show(x, y, width, height, creation, shell.strip(creation), frame, frame == session.frame() && !shell.original());
         ImGui.getWindowDrawList().addRect(x, y, x + width, y + height, EditorChromeTheme.GRID_LINE);
         ImGui.dummy(width, height);
         if (session.tool() == Tool.HITBOX) {
@@ -70,11 +75,31 @@ final class SpriteStudioColours {
             if (kit.wide("fit", Icon.HITBOX, text("editor.sprite_studio.fit_hitbox"), -1, false)) kit.queue.accept(session::fitHitbox);
             ImGui.separator();
         }
+        if (look) original();
         swatches(width);
         chosen(width);
-        palettes(creation);
+        if (look) lookColors(creation); else palettes(creation);
         ImGui.separator();
-        picture();
+        shell.commandRow(look ? LOOK : PICTURE);
+        if (!look) return;
+        ImGui.separator();
+        ui.dimParagraph(text("editor.sprite_studio.look.facts"));
+        kit.wide(shell.commands().find("look.restore_all"), -1);
+    }
+
+    /** The game's own picture: to look at while the button is held, and to go back to. */
+    private void original() {
+        kit.wide("original", Icon.EYE, text("editor.sprite_studio.look.show"), -1, false);
+        shell.peek(ImGui.isItemActive());
+        ui.tooltip(StudioKit.withKey(text("editor.sprite_studio.look.show"), "A"));
+        kit.wide(shell.commands().find("look.restore"), -1);
+    }
+
+    /** One set of colours for all the poses, beside the level's own. */
+    private void lookColors(CreationDefinition creation) {
+        ui.dimParagraph(text("editor.sprite_studio.look.colors"));
+        if (creation.usesCustomPalette() && kit.wide("level-colors", Icon.ONCE, text("editor.sprite_studio.look.level_colors"), -1, false))
+            kit.queue.accept(shell::levelColors);
     }
 
     private void swatches(float width) {
@@ -109,7 +134,10 @@ final class SpriteStudioColours {
     /** The chosen colour: its name, what can be done with it, and its red, green and blue. */
     private void chosen(float width) {
         int index = session.color(), word = session.colors()[index];
-        float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY(), side = 28, buttons = 3 * (side + GAP);
+        float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY(), side = 28;
+        // Swapping redraws every pose in the other numbers, which gains a look nothing.
+        boolean swaps = shell.look() == null;
+        float buttons = (swaps ? 3 : 2) * (side + GAP);
         var list = ImGui.getWindowDrawList();
         boolean mirrored = ui.mirrored();
         float room = width - buttons - 8;
@@ -117,8 +145,10 @@ final class SpriteStudioColours {
         ui.at(list, mirrored ? x + width - ui.width(name) : x, y + 6, room, StudioKit.TEXT, name);
         ImGui.setCursorScreenPos(mirrored ? x : x + width - buttons + GAP, y);
         blend(Icon.COPY, Blend.COPY, side, text("editor.sprite_studio.color.copy"));
-        ImGui.sameLine(0, GAP);
-        blend(Icon.SWAP, Blend.SWAP, side, text("editor.sprite_studio.color.swap"));
+        if (swaps) {
+            ImGui.sameLine(0, GAP);
+            blend(Icon.SWAP, Blend.SWAP, side, text("editor.sprite_studio.color.swap"));
+        }
         ImGui.sameLine(0, GAP);
         blend(Icon.RAMP, Blend.RAMP, side, text("editor.sprite_studio.color.ramp"));
         if (blending()) ui.colored(StudioKit.GOLD, switch (blend) {
@@ -156,17 +186,28 @@ final class SpriteStudioColours {
         ImGui.setCursorScreenPos(x, top);
         ImGui.invisibleButton("##channel" + channel, width, BAR);
         kit.mark("channel" + channel);
-        if (ImGui.isItemActivated()) { sent = level; kit.queue.accept(session::beginChange); }
-        if (ImGui.isItemActive()) {
+        if (ImGui.isItemActivated()) { sent = level; sliding = true; over = false; }
+        if (ImGui.isItemActive() && !over) {
             int next = Math.clamp((int) Math.floor((ImGui.getIO().getMousePosX() - x) / cell), 0, 7);
             if (next != sent) { sent = next; kit.queue.accept(() -> level(channel, next)); }
         }
-        if (ImGui.isItemDeactivated()) kit.queue.accept(session::endChange);
+        if (ImGui.isItemDeactivated()) { sliding = false; kit.queue.accept(session::endChange); }
     }
 
+    /** The whole way of a slider is one step to undo. */
     private void level(int channel, int level) {
-        int index = session.color();
-        if (index != 0) session.editColor(index, SpriteStudioPalettes.withLevel(session.colors()[index], channel, level), shell.paletteName());
+        int index = session.color(), word = SpriteStudioPalettes.withLevel(session.colors()[index], channel, level);
+        // Pointing at the level it has already is no change to ask about.
+        if (over || index == 0 || word == session.colors()[index]) return;
+        shell.recolour(() -> { session.beginChange(); session.editColor(index, word, shell.paletteName()); });
+        over = shell.sheets().open();
+    }
+
+    /** Takes back what a held slider has changed; false when none is held. */
+    boolean giveUp() {
+        if (!sliding || over) return false;
+        session.cancelChange();
+        return over = true;
     }
 
     // ---------------------------------------------------------------- whole palettes
@@ -192,7 +233,7 @@ final class SpriteStudioColours {
         ImGui.setNextWindowPos(under ? x : x - 24, under ? y + 4 : ImGui.getMainViewport().getSizeY() / 2, 0, under ? 0 : 1, under ? 0 : .5f);
         ImGui.setNextWindowSizeConstraints(Math.max(340, width), 0, Math.max(340, width), under ? room : ImGui.getMainViewport().getSizeY() - 80);
         if (!ImGui.beginPopup("##palettes")) return;
-        kit.popup();
+        ui.popup();
         kit.toggle("keep", text("editor.sprite_studio.keep_close"), keepClose, () -> keepClose = !keepClose);
         if (creation.usesCustomPalette()) {
             if (kit.wide("rename", Icon.RENAME, text("editor.sprite_studio.rename_palette"), -1, false)) {
@@ -236,18 +277,5 @@ final class SpriteStudioColours {
         float left = mirrored ? x + 8 : x + width - strip - 8;
         for (int i = 1; i < words.length; i++) list.addRectFilled(left + (i - 1) * 10, y + 6, left + i * 10, y + height - 6,
                 EditorChromeTheme.rgba(CreationPalette.rgb(words[i]), 1));
-    }
-
-    // ---------------------------------------------------------------- picture
-
-    private void picture() {
-        float side = 34, right = ImGui.getCursorScreenPosX() + ImGui.getContentRegionAvailX();
-        ImGui.pushStyleVar(imgui.flag.ImGuiStyleVar.ItemSpacing, GAP, GAP);
-        for (int i = 0; i < PICTURE.length; i++) {
-            Command command = shell.commands().find(PICTURE[i]);
-            if (i > 0 && ImGui.getItemRectMaxX() + GAP + side <= right) ImGui.sameLine();
-            kit.command(command, null, side);
-        }
-        ImGui.popStyleVar();
     }
 }

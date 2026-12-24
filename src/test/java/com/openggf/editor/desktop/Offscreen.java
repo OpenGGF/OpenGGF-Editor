@@ -18,12 +18,17 @@ final class Offscreen implements AutoCloseable {
     private final int target, texture;
     final int width, height;
 
-    Offscreen(int width, int height) {
+    Offscreen(int width, int height) { this(width, height, true); }
+
+    /** Without a context of its own it draws in the one that is current, such as a running game's. */
+    Offscreen(int width, int height, boolean own) {
         this.width = width;
         this.height = height;
-        var created = DesktopGlProfile.createSurfacelessContext(16, 16, true, false);
-        context = created::close;
-        GL.createCapabilities();
+        if (own) {
+            var created = DesktopGlProfile.createSurfacelessContext(16, 16, true, false);
+            context = created::close;
+            GL.createCapabilities();
+        } else context = () -> { };
         texture = glGenTextures();
         glBindTexture(GL_TEXTURE_2D, texture);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0L);

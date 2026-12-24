@@ -64,6 +64,7 @@ final class SpriteStudioTimeline {
         ui = kit.ui();
         session = shell.session();
         creation = session.creation();
+        if (shell.look() != null) { poses(); return; }
         var animation = session.animation();
         boolean own = session.hasAnimation(session.role());
         step = Math.clamp(step, 0, animation.steps().size() - 1);
@@ -85,6 +86,24 @@ final class SpriteStudioTimeline {
         frames(lower);
         ImGui.endGroup();
         drag(own);
+    }
+
+    // ---------------------------------------------------------------- the poses of a look
+
+    /** The game says when each pose shows, so there is nothing to put in order: one large lane to choose from. */
+    private void poses() {
+        Command play = shell.commands().find("frame.play");
+        boolean several = creation.frames().size() > 1;
+        if (several) {
+            kit.command(play, shell.playing() ? Icon.PAUSE : Icon.PLAY, 32);
+            for (String id : new String[] {"frame.onion", "frame.previous", "frame.next"}) { ImGui.sameLine(0, 4); kit.command(shell.commands().find(id), null, 32); }
+            ImGui.sameLine(0, 12);
+        }
+        float top = ImGui.getCursorPosY();
+        ImGui.setCursorPosY(top + 8);
+        ui.clipped(text("editor.sprite_studio.frame_number", Map.of("number", String.valueOf(session.frame() + 1))) + " / " + creation.frames().size(), EditorChromeTheme.TEXT_DIM);
+        ImGui.setCursorPosY(top + 32 + ImGui.getStyle().getItemSpacingY());
+        frames(ImGui.getContentRegionAvailY());
     }
 
     // ---------------------------------------------------------------- what the sprite is doing
@@ -148,7 +167,6 @@ final class SpriteStudioTimeline {
         ImGui.setCursorPosY(top + 3);
         ImGui.setNextItemWidth(Math.min(widest + 46, ImGui.getContentRegionAvailX()));
         if (ui.beginCombo("##loop", SpriteStudioText.loop(animation.loop()))) {
-            kit.popup();
             for (Loop loop : Loop.values()) if (ui.selectable(SpriteStudioText.loop(loop), loop == animation.loop())) kit.queue.accept(() -> session.loop(loop));
             ImGui.endCombo();
         }
@@ -229,11 +247,11 @@ final class SpriteStudioTimeline {
                 ImGui.endDisabled();
             }
             if (ImGui.beginPopup("##step")) {
-                kit.popup();
+                ui.popup();
                 if (ui.menuItem("", text("editor.sprite_studio.step_earlier"), "", false, step > 0)) shift(-1);
                 if (ui.menuItem("", text("editor.sprite_studio.step_later"), "", false, step < count - 1)) shift(1);
                 int chosen = step;
-                if (ui.menuItem("", text("editor.sprite_studio.step_remove"), "", false, count > 1)) kit.queue.accept(() -> session.removeStep(chosen));
+                if (ui.menuItem("", text("editor.sprite_studio.step_remove"), "", false, true)) kit.queue.accept(() -> session.removeStep(chosen));
                 ImGui.endPopup();
             }
         }
@@ -252,7 +270,7 @@ final class SpriteStudioTimeline {
         boolean pressed = ImGui.invisibleButton("##" + id, w, h, ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight);
         kit.mark(id);
         StudioKit.plate(ImGui.getWindowDrawList(), x, y, w, h, open, ImGui.isItemHovered());
-        if (ImGui.isItemActive() && dragged == null && ImGui.isMouseDragging(0, 5)) { dragged = lane; from = index; }
+        if (shell.look() == null && ImGui.isItemActive() && dragged == null && ImGui.isMouseDragging(0, 5)) { dragged = lane; from = index; }
         return pressed && dragged == null && ImGui.isMouseReleased(0);
     }
 
@@ -279,8 +297,9 @@ final class SpriteStudioTimeline {
     }
 
     private void frames(float height) {
+        var look = shell.look();
         int count = creation.frames().size();
-        float wide = Math.clamp((height - 2 * PAD) * creation.width() / creation.height() + 6, 48, 110), h = cards(height, wide, count);
+        float wide = Math.clamp((height - 2 * PAD) * creation.width() / creation.height() + 6, 48, look == null ? 110 : 180), h = cards(height, wide, count);
         if (begin("##frames", frames, height, wide, count)) {
             var list = ImGui.getWindowDrawList();
             Strip strip = shell.strip(creation);
@@ -290,23 +309,24 @@ final class SpriteStudioTimeline {
                 float x = frames.first + i * frames.pitch, y = frames.y + PAD;
                 boolean open = i == session.frame();
                 if (card(frames, "frame" + i, i, x, y, wide, h, open)) kit.queue.accept(() -> shell.showFrame(frame));
-                if (ImGui.isItemClicked(1)) {
+                if (look == null && ImGui.isItemClicked(1)) {
                     kit.queue.accept(() -> shell.showFrame(frame));
                     ImGui.openPopup("##frame");
                 }
                 String number = String.valueOf(i + 1);
                 if (dragged == null) ui.tooltip(text("editor.sprite_studio.frame_number", Map.of("number", number))
-                        + "\n" + text("editor.desktop.sprites.drag_in"));
-                if (open) kit.live(list, creation, x + 3, y + 3, wide - 6, h - 6, 3);
+                        + (look == null ? "\n" + text("editor.desktop.sprites.drag_in") : ""));
+                if (open && !shell.original()) kit.live(list, creation, x + 3, y + 3, wide - 6, h - 6, 3);
                 else kit.thumbnail(list, strip, i, x + 3, y + 3, wide - 6, h - 6, 3, dragged == frames && from == i ? .3f : 1);
                 float w = ui.width(number) + 8;
                 list.addRectFilled(x + 2, y + h - 19, x + 2 + w, y + h - 2, EditorChromeTheme.rgba(0x12141A, .8f), 3);
                 ui.at(list, x + 6, y + h - 18, w, open ? StudioKit.TEXT : EditorChromeTheme.TEXT_DIM, number);
+                if (look != null && look.changed(creation, i)) StudioKit.corner(list, x + wide - 1, y + 1);
                 if (i == now) list.addRectFilled(x + 4, y, x + wide - 4, y + 3, StudioKit.GOLD, 1);
                 if (open && seen != i) { ImGui.setScrollFromPosX(x + wide / 2 - frames.x, .5f); seen = i; }
             }
             if (ImGui.beginPopup("##frame")) {
-                kit.popup();
+                ui.popup();
                 if (ui.menuItem("", text("editor.sprite_studio.step_add"), "", false, session.hasAnimation(session.role()))) kit.queue.accept(session::addStep);
                 ImGui.separator();
                 for (String id : new String[] {"frame.add", "frame.duplicate", "frame.earlier", "frame.later", "frame.delete"}) {

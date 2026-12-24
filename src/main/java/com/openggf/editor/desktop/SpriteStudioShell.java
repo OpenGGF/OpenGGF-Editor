@@ -1,7 +1,9 @@
 package com.openggf.editor.desktop;
 
+import com.ibm.icu.text.ListFormatter;
 import com.openggf.control.InputHandler;
 import com.openggf.control.MenuInput;
+import com.openggf.editor.ground.GroundSession;
 import com.openggf.editor.hud.SpriteStudioCommands;
 import com.openggf.editor.hud.SpriteStudioCommands.Command;
 import com.openggf.editor.hud.SpriteStudioCommands.Group;
@@ -11,6 +13,9 @@ import com.openggf.editor.hud.SpriteStudioPictures.Strip;
 import com.openggf.editor.hud.SpriteStudioView;
 import com.openggf.editor.sprite.SpriteStudioAnimations;
 import com.openggf.editor.sprite.SpriteStudioBehaviours;
+import com.openggf.editor.sprite.SpriteStudioCanvas;
+import com.openggf.editor.sprite.SpriteStudioFiles;
+import com.openggf.editor.sprite.SpriteStudioLook;
 import com.openggf.editor.sprite.SpriteStudioSession;
 import com.openggf.editor.sprite.SpriteStudioSession.Tool;
 import com.openggf.editor.sprite.SpriteStudioText;
@@ -18,6 +23,7 @@ import com.openggf.editor.sprite.SpriteStudioWorkspace;
 import com.openggf.i18n.UiMessages;
 import com.openggf.level.objects.creation.CreationDefinition;
 import com.openggf.level.objects.creation.CreationDefinition.Role;
+import com.openggf.level.objects.creation.CreationLibrary;
 import imgui.ImGui;
 import imgui.flag.ImGuiButtonFlags;
 import imgui.flag.ImGuiCol;
@@ -28,6 +34,12 @@ import imgui.flag.ImGuiStyleVar;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImInt;
 
+import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -35,12 +47,16 @@ import static com.openggf.i18n.UiMessages.text;
 import static org.lwjgl.glfw.GLFW.*;
 
 /**
- * The Sprite Studio in the editor window: gallery, tools, canvas, colours and timeline side by side.
- * Every edit is the engine's own {@link SpriteStudioSession}; this class turns the mouse and keys
- * into its calls, which run at the next editor tick.
+ * The Sprite Studio in the editor window: gallery, tools, canvas, colours and timeline side by side,
+ * for the project's sprites and for the looks of what the game already has, and the ground of the
+ * level over the whole window. Every edit is the engine's own {@link SpriteStudioSession} or
+ * {@link GroundSession}; this class turns the mouse and keys into its calls, which run at the next
+ * editor tick.
  */
 final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseable {
     private enum Held { NONE, STROKE, PAN }
+    /** What fills the work area: the open sprite, look or ground, or a page to choose one from. */
+    private enum Page { WORK, START, LOOKS }
 
     private static final String GALLERY = "spriteGallery", CANVAS = "spriteCanvas", SIDE = "spriteSide", TIMELINE = "spriteTimeline";
     static final int FIXED_WINDOW = ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoDocking
@@ -58,14 +74,19 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
     private final SpriteStudioColours colours;
     private final SpriteStudioTimeline timeline;
     private final SpriteStudioSheets sheets;
+    private final SpriteStudioLooksPage looks;
+    private final SpriteStudioGroundPage groundPage;
     private Ui ui;
     private SpriteStudioWorkspace workspace;
     private int visit = -1;
     private boolean layoutBuilt;
 
     private Tab tab = Tab.DRAW;
-    /** Whether the page where new sprites start covers the work area. */
-    private boolean starting;
+    private Page page = Page.WORK;
+    /** The ground has just been opened, so the canvas goes to the spot it was opened on. */
+    private boolean aiming;
+    /** The button, or the key, that shows the game's own picture is held down. */
+    private boolean peeking, keyPeeks;
     private boolean showGallery = true;
     private boolean playing = true;
     long playTick;
@@ -87,6 +108,8 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
         colours = new SpriteStudioColours(kit, this);
         timeline = new SpriteStudioTimeline(kit, this);
         sheets = new SpriteStudioSheets(kit, this);
+        looks = new SpriteStudioLooksPage(kit, this);
+        groundPage = new SpriteStudioGroundPage(kit, this, view);
     }
 
     // ---------------------------------------------------------------- drawing
@@ -97,22 +120,23 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
         ui = host.ui();
         if (visit != open.visits()) enter();
         var session = session();
-        if (session != null) {
-            kit.pictures().retainSprites(session);
-            if (session.creation() != null) kit.pictures().refresh(session);
-        }
+        var ground = ground();
+        chooseFirst();
+        boolean work = session != null && page == Page.WORK;
+        if (session != null) pictures(session, ground);
         ImGui.pushFont(host.bodyFont(), EditorChromeHost.BODY_SIZE);
         try {
             var viewport = ImGui.getMainViewport();
             float x = viewport.getPosX(), y = viewport.getPosY(), width = viewport.getSizeX(), height = viewport.getSizeY();
             ImGui.getBackgroundDrawList().addRectFilled(x, y, x + width, y + height, EditorChromeTheme.CANVAS_BG);
-            boolean work = session != null && session.creation() != null && !starting;
             float menu = menu(work);
             toolbar(x, y + menu, width, work);
             float top = y + menu + TOOLBAR, room = height - menu - TOOLBAR - STATUS;
             status(x, y + height - STATUS, width, work);
             if (session == null) sheets.offer(x, top, width, room);
-            else if (!work) sheets.fresh(x, top, width, room);
+            else if (page == Page.START) sheets.fresh(x, top, width, room);
+            else if (page == Page.LOOKS) looks.draw(x, top, width, room);
+            else if (ground != null) groundPage.draw(x, top, width, room);
             else {
                 dockspace(x, top, width, room);
                 if (showGallery) galleryPanel();
@@ -126,7 +150,7 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
                     canvas();
                     if (ui.beginPanel(text("editor.sprite_studio.tab.colors"), SIDE)) colours.draw();
                     ImGui.end();
-                    if (ui.beginPanel(text("editor.sprite_studio.tab.animate"), TIMELINE)) timeline.draw();
+                    if (ui.beginPanel(look() == null ? text("editor.sprite_studio.tab.animate") : text("editor.sprite_studio.group.frames"), TIMELINE)) timeline.draw();
                     ImGui.end();
                 }
             }
@@ -134,19 +158,35 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
             if (work && tab == Tab.DRAW) toast(canvasX, canvasY + canvasHeight, canvasWidth);
             else toast(x, y + height - STATUS, width);
             sheets.sheet();
-            kit.dismiss = false;
         } finally { ImGui.popFont(); }
+    }
+
+    /** Brings the pictures up to what is open and lets go of those no page shows any more. */
+    private void pictures(SpriteStudioSession session, GroundSession ground) {
+        var pictures = kit.pictures();
+        pictures.retainSprites(look() == null ? session.shown().creations() : look().pictures());
+        if (page != Page.LOOKS) pictures.forget("subject-");
+        if (!sheets.importing()) pictures.forget("import-");
+        if (!original()) pictures.forget("original");
+        if (ground != null) pictures.refresh(ground);
+        else if (session.creation() != null) pictures.refresh(session, original() ? look().original(session.creation().id()) : session.creation());
     }
 
     private void enter() {
         visit = workspace.visits();
+        var session = session();
+        page = session == null || ground() != null || look() != null ? Page.WORK : workspace.looksFirst() ? Page.LOOKS : session.creation() == null ? Page.START : Page.WORK;
         tab = Tab.DRAW;
-        starting = false;
         held = Held.NONE;
         heldKey = 0;
+        peeking = keyPeeks = false;
         toast = "";
         colours.blendOff();
         sheets.close();
+        if (ground() == null) return;
+        if (ground().mostWidth() != SpriteStudioGroundPage.WIDE) ground().window(SpriteStudioGroundPage.WIDE, SpriteStudioGroundPage.HIGH);
+        groundPage.restart();
+        aiming = true;
     }
 
     private void dockspace(float x, float y, float width, float height) {
@@ -183,11 +223,11 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
         if (!ImGui.beginMainMenuBar()) return height;
         height = ImGui.getWindowHeight();
         if (work) for (Group group : new Group[] {Group.SPRITE, Group.PICTURE, Group.FRAMES, Group.TOOLS, Group.VIEW}) {
-            if (!ui.beginMenu(SpriteStudioCommands.name(group))) { kit.mark("menu-" + group); continue; }
-            kit.popup();
-            for (Command command : commands.all()) if (command.group() == group && offered(command)) item(command);
+            var offered = commands.all().stream().filter(command -> command.group() == group && offered(command)).toList();
+            if (offered.isEmpty()) continue;
+            if (!ui.beginMenu(groupName(group))) { kit.mark("menu-" + group); continue; }
+            for (Command command : offered) item(command);
             if (group == Group.SPRITE) {
-                for (var picture : workspace.pictureCommands()) if (ui.menuItem(picture.label(), "")) kit.queue.accept(picture.run());
                 ImGui.separator();
                 if (ui.menuItem(text("editor.sprite_studio.leave"), "")) kit.queue.accept(this::leave);
             } else if (group == Group.VIEW) {
@@ -195,14 +235,20 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
                 if (ui.menuItem(text("editor.desktop.reset_layout"), "")) { layoutBuilt = false; showGallery = true; }
             }
             ImGui.endMenu();
-        } else if (ui.beginMenu(SpriteStudioCommands.name(Group.SPRITE))) {
-            kit.popup();
+        } else if (ui.beginMenu(groupName(Group.SPRITE))) {
+            if (session() != null) {
+                for (String id : new String[] {"sprite.new", "sprite.looks", "sprite.import", "sprite.save_project"}) if (commands.offered(id)) item(commands.find(id));
+                ImGui.separator();
+            }
             if (ui.menuItem(text("editor.sprite_studio.leave"), "")) kit.queue.accept(this::leave);
             ImGui.endMenu();
         }
         ImGui.endMainMenuBar();
         return height;
     }
+
+    /** While the ground is painted there is no sprite, and what is left in that group is about the project. */
+    String groupName(Group group) { return group == Group.SPRITE && workspace.painting() ? text("editor.sprite_studio.ground.project") : SpriteStudioCommands.name(group); }
 
     /** Colours and animation are always in view here, so they need no page of their own. */
     static boolean offered(Command command) { return !command.id().equals("tab.animate") && !command.id().equals("tab.colors"); }
@@ -219,37 +265,55 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
         ImGui.pushStyleColor(ImGuiCol.WindowBg, EditorChromeTheme.rgba(0x12141A, 1f));
         if (ImGui.begin("##spriteToolbar", FIXED_WINDOW)) {
             float side = StudioKit.WIDE, right = ImGui.getWindowWidth() - 12;
-            // The page for new sprites goes back to the sprite it was opened from.
-            boolean closes = starting && session() != null && canLeaveStart();
+            // A page to choose from goes back to what it was opened from.
+            boolean closes = session() != null && page != Page.WORK && canLeavePage();
             String leave = closes ? text("editor.sprite_studio.back") : text("editor.sprite_studio.leave");
-            if (kit.wide("leave", Icon.BACK, leave, kit.wideWidth(Icon.BACK, leave), false)) kit.queue.accept(closes ? this::stopStarting : this::leave);
+            if (kit.wide("leave", Icon.BACK, leave, kit.wideWidth(Icon.BACK, leave), false)) kit.queue.accept(closes ? this::leavePage : this::leave);
             if (work) {
+                boolean sprite = ground() == null && look() == null;
                 String place = commands.find("sprite.place").label();
-                float gold = kit.wideWidth(Icon.PLACE, place), tools = 3 * (side + 4) + 8;
+                String[] buttons = ground() == null ? new String[] {"edit.undo", "edit.redo", "view.help"} : new String[] {"edit.undo", "edit.redo", "sprite.save_project", "view.help"};
+                float gold = sprite ? kit.wideWidth(Icon.PLACE, place) + 8 : 0, tools = buttons.length * (side + 4);
                 ImGui.sameLine(0, 18);
-                for (String id : new String[] {"tab.draw", "tab.behaviour"}) {
-                    page(commands.find(id));
+                for (String id : ground() != null ? new String[] {"ground.picture", "ground.shape"} : sprite ? new String[] {"tab.draw", "tab.behaviour"} : new String[] {"sprite.looks"}) {
+                    if (!commands.offered(id)) continue;
+                    if (id.equals("sprite.looks")) others(); else page(commands.find(id));
                     ImGui.sameLine(0, 4);
                 }
                 ImGui.sameLine(0, 18);
                 name(right - gold - tools - 12 - ImGui.getCursorPosX());
                 ImGui.setCursorPos(right - gold - tools, 8);
-                for (String id : new String[] {"edit.undo", "edit.redo", "view.help"}) {
+                for (String id : buttons) {
                     kit.command(commands.find(id), null, side);
                     ImGui.sameLine(0, 4);
                 }
-                ImGui.setCursorPos(right - gold, 8);
-                if (kit.wide("place", Icon.PLACE, place, gold, true)) kit.queue.accept(this::place);
-                ui.tooltip(StudioKit.withKey(place, commands.find("sprite.place").key()));
+                if (sprite) {
+                    ImGui.setCursorPos(right - gold + 8, 8);
+                    if (kit.wide("place", Icon.PLACE, place, gold - 8, true)) kit.queue.accept(this::place);
+                    ui.tooltip(StudioKit.withKey(place, commands.find("sprite.place").key()));
+                }
             } else {
                 ImGui.sameLine(0, 18);
                 ImGui.setCursorPosY(15);
-                ui.title(session() == null ? text("editor.sprite_studio.title") : commands.find("sprite.new").label());
+                ui.title(session() == null ? workspace.painting() ? text("editor.sprite_studio.ground.title") : text("editor.sprite_studio.title")
+                        : page == Page.LOOKS ? text("editor.sprite_studio.looks.title") : commands.find("sprite.new").label());
+                if (session() != null && page == Page.START) {
+                    ImGui.setCursorPos(right - 2 * side - 4, 8);
+                    kit.command(commands.find("edit.undo"), null, side);
+                    ImGui.sameLine(0, 4);
+                    kit.command(commands.find("edit.redo"), null, side);
+                }
             }
         }
         ImGui.end();
         ImGui.popStyleColor();
         ImGui.popStyleVar();
+    }
+
+    /** Back to the list this look was chosen from. */
+    private void others() {
+        String label = text("editor.sprite_studio.look.others");
+        if (kit.wide("others", Icon.GALLERY, label, kit.wideWidth(Icon.GALLERY, label), false)) kit.queue.accept(commands.find("sprite.looks").run());
     }
 
     private void page(Command command) {
@@ -264,6 +328,12 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
 
     private void name(float room) {
         if (room < 60) return;
+        if (ground() != null || look() != null) {
+            ImGui.setCursorPosY(15);
+            ui.text().draw(ImGui.getWindowDrawList(), DesktopText.Size.TITLE, ImGui.getCursorScreenPosX() + 8, ImGui.getCursorScreenPosY(), StudioKit.TEXT,
+                    ui.text().fit(ground() != null ? text("editor.sprite_studio.ground.title") : heading(session().creation()), room - 8, DesktopText.Size.TITLE));
+            return;
+        }
         String shown = ui.text().fit(session().creation().name(), room - 44, DesktopText.Size.TITLE);
         float width = ui.text().width(shown, DesktopText.Size.TITLE) + 44;
         if (ImGui.invisibleButton("##name", width, StudioKit.WIDE)) kit.queue.accept(this::rename);
@@ -285,11 +355,12 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
         if (ImGui.begin("##spriteStatus", FIXED_WINDOW) && work && tab != Tab.BEHAVIOUR) {
             var list = ImGui.getWindowDrawList();
             var session = session();
-            var creation = session.creation();
-            var area = session.carriedArea();
+            var ground = ground();
+            var area = canvasOf().carriedArea();
             float line = y + 6, right = x + width - 14;
-            String zoom = Math.round(view.cell() * canvasUnit * 100) + "%", size = creation.width() + " x " + creation.height();
-            String at = area != null ? area.width() + " x " + area.height() : pointed() && inside(cellX, cellY) ? cellX + ", " + cellY : "";
+            String zoom = Math.round(view.cell() * canvasUnit * 100) + "%", size = ground != null ? "" : session.creation().width() + " x " + session.creation().height();
+            String at = area != null ? area.width() + " x " + area.height() : !pointed() || !inside(cellX, cellY) ? ""
+                    : ground != null ? ground.originX() + cellX + ", " + (ground.originY() + cellY) : cellX + ", " + cellY;
             for (String value : new String[] {zoom, size, at}) {
                 if (value.isEmpty()) continue;
                 right -= ui.width(value);
@@ -297,13 +368,17 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
                 right -= 22;
             }
             float left = x + 14;
-            if (session.floating()) ui.at(list, left, line, right - left, StudioKit.GOLD, text("editor.sprite_studio.hint.floating"));
-            else if (session.tool() == Tool.HITBOX) ui.at(list, left, line, right - left, StudioKit.GOLD, text("editor.sprite_studio.hint.hitbox"));
+            if (canvasOf().floating()) ui.at(list, left, line, right - left, StudioKit.GOLD, text("editor.sprite_studio.hint.floating"));
+            else if (ground == null && session.tool() == Tool.HITBOX) ui.at(list, left, line, right - left, StudioKit.GOLD, text("editor.sprite_studio.hint.hitbox"));
             else {
-                String[][] hints = {{text("editor.sprite_studio.help.right"), draws(session.tool()) ? SpriteStudioText.tool(Tool.ERASER) : SpriteStudioText.tool(Tool.PICK)},
-                        {text("editor.sprite_studio.help.wheel"), text("editor.sprite_studio.help.zoom")},
-                        {text("editor.sprite_studio.help.middle"), text("editor.sprite_studio.help.pan")},
-                        {"Shift", text("editor.sprite_studio.help.straight")}, {"?", text("editor.sprite_studio.prompt.help")}};
+                boolean shape = ground != null && ground.mode() == GroundSession.Mode.SHAPE;
+                Tool tool = canvasOf().tool();
+                var hints = new ArrayList<>(List.of(new String[] {text("editor.sprite_studio.help.right"), shape ? text("editor.sprite_studio.ground.remove") : SpriteStudioText.tool(draws(tool) ? Tool.ERASER : Tool.PICK)},
+                        new String[] {text("editor.sprite_studio.help.wheel"), text("editor.sprite_studio.help.zoom")},
+                        new String[] {text("editor.sprite_studio.help.middle"), text("editor.sprite_studio.help.pan")}));
+                if (!shape) hints.add(new String[] {"Shift", text("editor.sprite_studio.help.straight")});
+                hints.add(new String[] {"?", text("editor.sprite_studio.prompt.help")});
+                if (shape) hints.addFirst(new String[] {text("editor.sprite_studio.help.left"), groundPage.doing()});
                 for (String[] hint : hints) {
                     if (left + kit.hintWidth(hint[0], hint[1]) > right) break;
                     left += kit.hint(list, left, line, hint[0], hint[1]) + 22;
@@ -339,24 +414,38 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
     /** The sprite the gallery last scrolled to. */
     private String shownSprite;
 
-    /** A sprite's filmstrip in its own colours. */
+    /** A sprite's filmstrip in its own colours, or the game's own drawing while that is on show. */
     Strip strip(CreationDefinition creation) {
-        return kit.pictures().sprite(session(), creation);
+        if (!original() || !creation.id().equals(session().creation().id())) return kit.pictures().sprite(session(), creation);
+        var own = look().original(creation.id());
+        return kit.pictures().strip("original", own, session().colors(own.palette()));
+    }
+
+    /** A sprite's own name, or what a set of poses of the open look is called. */
+    String name(CreationDefinition creation) { return look() == null ? creation.name() : look().name(creation.id()); }
+
+    /** A character's poses say whose they are. */
+    private String heading(CreationDefinition creation) {
+        String name = name(creation);
+        return name.startsWith(look().title()) ? name : text("editor.sprite_studio.look.heading", Map.of("name", look().title(), "pose", name));
     }
 
     private void galleryPanel() {
-        if (ui.beginPanel(text("editor.sprite_studio.gallery"), GALLERY)) {
+        var look = look();
+        if (ui.beginPanel(look == null ? text("editor.sprite_studio.gallery") : look.title(), GALLERY)) {
             var session = session();
-            var fresh = commands.find("sprite.new");
-            if (kit.wide("new", Icon.ADD, fresh.label(), -1, false)) kit.queue.accept(this::newSprite);
-            ui.tooltip(StudioKit.withKey(fresh.label(), fresh.key()));
+            var pictures = look == null ? session.shown().creations() : look.pictures();
+            if (look == null) {
+                kit.wide(commands.find("sprite.new"), -1);
+                kit.wide(commands.find("sprite.looks"), -1);
+            }
             if (ImGui.beginChild("##sprites", 0, 0, false)) {
                 float room = ImGui.getContentRegionAvailX(), gap = 8;
                 int columns = Math.max(1, (int) ((room + gap) / 90)), at = 0;
                 float w = (room - (columns - 1) * gap) / columns;
-                float words = kit.names(session.shown().creations(), w), h = Math.min(w, 110) + words;
+                float words = kit.names(pictures.stream().map(this::name).toList(), w), h = Math.min(w, 110) + words;
                 ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, gap, gap);
-                for (var creation : session.shown().creations()) {
+                for (var creation : pictures) {
                     if (at++ % columns != 0) ImGui.sameLine();
                     sprite(session, creation, w, h, words);
                 }
@@ -372,19 +461,22 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
         boolean open = id.equals(session.creation().id());
         ImGui.pushID(id);
         if (ImGui.invisibleButton("##sprite", w, h, ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight) && !open)
-            kit.queue.accept(() -> session.open(id));
+            kit.queue.accept(() -> workspace.open(id));
         kit.mark("sprite-" + id);
         if (open && !id.equals(shownSprite)) { ImGui.setScrollHereY(); shownSprite = id; }
-        if (ImGui.isItemVisible()) kit.tile(creation, strip(creation), w, h, words, open);
+        var look = look();
+        if (ImGui.isItemVisible()) kit.tile(creation, strip(creation), name(creation), w, h, words, open);
+        if (look != null && look.changed(creation)) StudioKit.corner(ImGui.getWindowDrawList(), ImGui.getItemRectMaxX() - 4, ImGui.getItemRectMinY() + 4);
+        if (look != null) { ui.tooltip(name(creation)); ImGui.popID(); return; }
         if (!ImGui.isPopupOpen("##about")) ui.tooltip(creation.name() + "\n" + SpriteStudioText.behaviour(SpriteStudioBehaviours.of(creation.behaviour())) + "\n"
                 + text("editor.sprite_studio.facts", Map.of("width", String.valueOf(creation.width()), "height", String.valueOf(creation.height()), "count", creation.frames().size())));
         if (ImGui.isItemClicked(1)) {
-            if (!open) kit.queue.accept(() -> session.open(id));
+            if (!open) kit.queue.accept(() -> workspace.open(id));
             ImGui.openPopup("##about");
         }
         if (ImGui.beginPopup("##about")) {
-            kit.popup();
-            for (String command : new String[] {"sprite.place", "sprite.rename", "sprite.duplicate", "sprite.size", "sprite.delete"}) item(commands.find(command));
+            ui.popup();
+            for (String command : new String[] {"sprite.place", "sprite.rename", "sprite.duplicate", "sprite.size", "sprite.share", "sprite.delete"}) item(commands.find(command));
             ImGui.endPopup();
         }
         ImGui.popID();
@@ -408,47 +500,66 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
     private void canvas() {
         if (beginCentre()) {
             float height = ImGui.getContentRegionAvailY();
-            // Three narrow columns when a low window cannot hold two.
-            int columns = height < 442 ? 3 : 2;
-            float rail = columns * 38 + 12 + (height < 302 ? ImGui.getStyle().getScrollbarSize() : 0);
-            ImGui.pushStyleColor(ImGuiCol.ChildBg, EditorChromeTheme.PANEL_BG);
-            ImGui.pushStyleVar(ImGuiStyleVar.ChildRounding, 0);
-            if (ImGui.beginChild("##tools", rail, height, false)) tools(columns);
-            ImGui.endChild();
-            ImGui.popStyleVar();
-            ImGui.popStyleColor();
+            rail(TOOLS, true, height);
             ImGui.sameLine(0, 1);
             picture(ImGui.getContentRegionAvailX(), height);
         }
         ImGui.end();
     }
 
-    private void tools(int columns) {
+    /** The tools of one way of working in two columns, or in three narrow ones when a low window cannot hold two. Returns the width used. */
+    float rail(String[] ids, boolean brush, float height) {
+        int columns = height < 442 && ids == TOOLS ? 3 : 2;
+        float width = columns * 38 + 12 + (height < 302 ? ImGui.getStyle().getScrollbarSize() : 0);
+        ImGui.pushStyleColor(ImGuiCol.ChildBg, EditorChromeTheme.PANEL_BG);
+        ImGui.pushStyleVar(ImGuiStyleVar.ChildRounding, 0);
+        if (ImGui.beginChild("##tools", width, height, false)) tools(ids, brush, columns);
+        ImGui.endChild();
+        ImGui.popStyleVar();
+        ImGui.popStyleColor();
+        return width;
+    }
+
+    private void tools(String[] ids, boolean brush, int columns) {
         ImGui.setCursorPos(6, 6);
         ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, 4, 4);
         ImGui.beginGroup();
         int at = 0;
-        for (String id : TOOLS) {
+        for (String id : ids) {
             if (id.isEmpty()) {
                 if (at != 0) divider(columns);
                 at = 0;
                 continue;
             }
+            if (!commands.offered(id)) continue;
             if (at++ % columns != 0) ImGui.sameLine();
-            boolean solid = session().filled();
+            boolean solid = canvasOf().filled();
             kit.command(commands.find(id), solid && id.equals("tool.rectangle") ? Icon.RECTANGLE_FILLED
                     : solid && id.equals("tool.ellipse") ? Icon.ELLIPSE_FILLED : null, 34);
         }
-        divider(columns);
-        // The square between the arrows is the brush itself.
-        float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY(), width = columns * 38 - 4, side = 22;
-        kit.command(commands.find("option.brush_less"), null, side);
-        ImGui.sameLine();
-        ImGui.setCursorScreenPos(x + width - side, y);
-        kit.command(commands.find("option.brush_more"), null, side);
-        float span = session().brush() * 4, middle = x + width / 2, down = y + side / 2;
-        ImGui.getWindowDrawList().addRectFilled(middle - span / 2, down - span / 2, middle + span / 2, down + span / 2, StudioKit.TEXT);
+        if (brush) {
+            divider(columns);
+            // The square between the arrows is the brush itself.
+            float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY(), width = columns * 38 - 4, side = 22;
+            kit.command(commands.find("option.brush_less"), null, side);
+            ImGui.sameLine();
+            ImGui.setCursorScreenPos(x + width - side, y);
+            kit.command(commands.find("option.brush_more"), null, side);
+            float span = canvasOf().brush() * 4, middle = x + width / 2, down = y + side / 2;
+            ImGui.getWindowDrawList().addRectFilled(middle - span / 2, down - span / 2, middle + span / 2, down + span / 2, StudioKit.TEXT);
+        }
         ImGui.endGroup();
+        ImGui.popStyleVar();
+    }
+
+    /** Commands as a row of icons that goes on in the next line when it has to. */
+    void commandRow(String... ids) {
+        float side = 34, gap = 4, right = ImGui.getCursorScreenPosX() + ImGui.getContentRegionAvailX();
+        ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, gap, gap);
+        for (int i = 0; i < ids.length; i++) {
+            if (i > 0 && ImGui.getItemRectMaxX() + gap + side <= right) ImGui.sameLine();
+            kit.command(commands.find(ids[i]), null, side);
+        }
         ImGui.popStyleVar();
     }
 
@@ -458,10 +569,11 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
         ImGui.dummy(1, 7);
     }
 
-    private void picture(float width, float height) {
+    /** The canvas of what is open, in a box of the current window. */
+    void picture(float width, float height) {
         if (width < 1 || height < 1) return;
         var session = session();
-        var creation = session.creation();
+        var ground = ground();
         ImGui.invisibleButton("##picture", width, height,
                 ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight | ImGuiButtonFlags.MouseButtonMiddle);
         overCanvas = ImGui.isItemHovered();
@@ -471,62 +583,91 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
         canvasY = ImGui.getItemRectMinY();
         canvasWidth = width;
         canvasHeight = height;
-        view.place(painter.area(), painter.scale(), creation.width(), creation.height());
-        pointer(painter, session);
-        view.draw(painter, session, pointed(), cellX, cellY, keyCursor);
+        if (ground == null) view.place(painter.area(), painter.scale(), session.creation().width(), session.creation().height());
+        else {
+            view.place(painter.area(), painter.scale(), ground.width(), ground.height(), ground.mostWidth(), ground.mostHeight(), this::scrollX, this::scrollY);
+            if (aiming) {
+                aiming = false;
+                // Three window pixels for each of the level's: shapes are clear and there is a good stretch of ground.
+                view.focus(ground.focusX() + .5, ground.focusY() + .5, Math.round(3 / painter.unit() * painter.scale()));
+                cellX = ground.focusX();
+                cellY = ground.focusY();
+            }
+        }
+        pointer(painter);
+        boolean pointed = pointed() && !original();
+        if (ground == null) view.draw(painter, session, pointed, cellX, cellY, keyCursor);
+        else groundPage.canvas(painter, pointed, cellX, cellY, keyCursor);
         if (overCanvas || held == Held.PAN) {
             if (held == Held.PAN || ImGui.isKeyDown(ImGuiKey.Space)) ImGui.setMouseCursor(ImGuiMouseCursor.ResizeAll);
-            else if (session.tool() == Tool.MOVE) ImGui.setMouseCursor(ImGuiMouseCursor.Hand);
+            else if (ground == null && session.tool() == Tool.MOVE || carries()) ImGui.setMouseCursor(ImGuiMouseCursor.Hand);
         }
     }
 
+    /** The open stretch of ground moved over the level; the cursor and a stroke under way stay on their spot. */
+    private int scrollX(int pixels) { int moved = ground().scrollX(pixels); cellX -= moved; groundPage.scrolled(moved, 0); return moved; }
+    private int scrollY(int pixels) { int moved = ground().scrollY(pixels); cellY -= moved; groundPage.scrolled(0, moved); return moved; }
+
     private boolean pointed() { return held == Held.STROKE || keyCursor || overCanvas; }
 
-    private boolean inside(int x, int y) {
-        var creation = session().creation();
-        return x >= 0 && y >= 0 && x < creation.width() && y < creation.height();
+    /** Whether a press here would move what is marked. */
+    private boolean carries() {
+        var area = canvasOf().carriedArea();
+        return area != null && canvasOf().tool() == Tool.SELECT && area.contains(cellX, cellY);
     }
 
-    private void pointer(StudioPainter painter, SpriteStudioSession session) {
+    private boolean inside(int x, int y) { return x >= 0 && y >= 0 && x < canvasOf().width() && y < canvasOf().height(); }
+
+    private void pointer(StudioPainter painter) {
+        var target = canvasOf();
         var io = ImGui.getIO();
         float x = painter.unitX(io.getMousePosX()), y = painter.unitY(io.getMousePosY());
         boolean moved = x != pointerX || y != pointerY, shift = io.getKeyShift();
         pointerX = x;
         pointerY = y;
         if (moved && (overCanvas || held != Held.NONE)) keyCursor = false;
+        if (held == Held.STROKE && ground() != null) follow(painter, x, y);
         int beforeX = cellX, beforeY = cellY;
         if (!keyCursor && heldKey == 0) { cellX = view.cellX(x); cellY = view.cellY(y); }
         if (held != Held.NONE) {
             if (!ImGui.isMouseDown(heldButton)) {
-                if (held == Held.STROKE) kit.queue.accept(session::release);
+                if (held == Held.STROKE) kit.queue.accept(target::release);
                 held = Held.NONE;
             } else if (held == Held.PAN) { view.pan(x - panX, y - panY); panX = x; panY = y; }
             else if (cellX != beforeX || cellY != beforeY || shift != heldShift) {
                 heldShift = shift;
-                drag(session, heldButton == 1, shift);
+                int toX = cellX, toY = cellY;
+                boolean secondary = heldButton == 1;
+                kit.queue.accept(() -> target.drag(toX, toY, secondary, shift));
             }
             return;
         }
-        if (!overCanvas || heldKey != 0) return;
-        if (io.getMouseWheel() != 0) view.zoom(io.getMouseWheel() > 0 ? 1 : -1, x, y);
+        if (!overCanvas || heldKey != 0 || original()) return;
+        if (io.getMouseWheel() != 0) {
+            view.zoom(io.getMouseWheel() > 0 ? 1 : -1, x, y);
+            cellX = view.cellX(x);
+            cellY = view.cellY(y);
+        }
         for (int button = 0; button < 3; button++) if (ImGui.isMouseClicked(button)) {
             int px = cellX, py = cellY;
             if (button == 2 || button == 0 && ImGui.isKeyDown(ImGuiKey.Space)) { held = Held.PAN; panX = x; panY = y; }
-            else if (io.getKeyAlt()) { kit.queue.accept(() -> session.pick(px, py)); return; }
+            else if (io.getKeyAlt()) { kit.queue.accept(() -> target.pick(px, py)); return; }
             else {
                 held = Held.STROKE;
                 heldShift = shift;
                 boolean secondary = button == 1;
-                kit.queue.accept(() -> session.press(px, py, secondary, shift));
+                kit.queue.accept(() -> target.press(px, py, secondary, shift));
             }
             heldButton = button;
             return;
         }
     }
 
-    private void drag(SpriteStudioSession session, boolean secondary, boolean shift) {
-        int x = cellX, y = cellY;
-        kit.queue.accept(() -> session.drag(x, y, secondary, shift));
+    /** The level moves along while a stroke is dragged past an edge of the canvas, faster the farther it goes. */
+    private void follow(StudioPainter painter, float x, float y) {
+        var area = painter.area();
+        float right = Math.clamp(x - area.w(), 0, 24) / 2, left = Math.clamp(-x, 0, 24) / 2, down = Math.clamp(y - area.h(), 0, 24) / 2, up = Math.clamp(-y, 0, 24) / 2;
+        if (right + left + down + up > 0) view.pan(left - right, up - down);
     }
 
     // ---------------------------------------------------------------- keys, run on the editor tick
@@ -538,62 +679,102 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
         if (workspace == null || !workspace.active()) return;
         var session = session();
         String typed = MenuInput.consumeText(input);
-        if (session == null || session.creation() == null) {
-            if (MenuInput.textKeyPressed(input, GLFW_KEY_ESCAPE)) if (ImGui.isPopupOpen("", imgui.flag.ImGuiPopupFlags.AnyPopup)) kit.dismiss = true; else leave();
-            return;
+        chooseFirst();
+        keyPeeks = look() != null && takesKeys() && !input.isAnyModifierDown() && input.isKeyDown(commands.key(GLFW_KEY_A));
+        Path dropped = workspace.takeDropped();
+        if (dropped != null && session != null) { open(dropped); return; }
+        if (page == Page.LOOKS && session != null) looks.update();
+        if (ground() != null) groundPage.update();
+        if (takesKeys()) {
+            if (session != null && page == Page.WORK && canvasOf() != null) keys(input, session, typed);
+            else if (MenuInput.textKeyPressed(input, GLFW_KEY_ESCAPE)) back();
+            else if (session != null && !sheets.open()) for (String id : page == Page.LOOKS ? new String[] {"sprite.import", "sprite.save_project"} : new String[] {"edit.undo", "edit.redo", "sprite.looks", "sprite.import", "sprite.save_project"})
+                if (commands.offered(id) && commands.find(id).pressed(input) && commands.find(id).enabled().getAsBoolean()) { commands.find(id).run().run(); break; }
         }
-        if (takesKeys()) keys(input, session, typed);
-        var refusal = session.consumeRefusal();
-        if (refusal != null) say(SpriteStudioText.refusal(refusal));
+        if (!workspace.active() || session() == null) return;
+        var refusal = session().consumeRefusal();
+        if (refusal != null) say(SpriteStudioText.refusal(refusal, look() != null));
+        var unfit = ground() == null ? null : ground().consumeRefusal();
+        if (unfit != null) say(SpriteStudioText.refusal(unfit));
     }
 
     /** Whether keys are shortcuts right now, and not letters being typed. */
     boolean takesKeys() { return !host.wantsTextInput() && !sheets.typing(); }
 
     private void keys(InputHandler input, SpriteStudioSession session, String typed) {
+        var target = canvasOf();
+        var ground = ground();
         if (heldKey != 0) {
+            if (MenuInput.textKeyPressed(input, GLFW_KEY_ESCAPE)) { back(); return; }
             moveCursor(input);
-            if (input.isKeyDown(heldKey)) session.drag(cellX, cellY, false, input.isShiftDown());
-            else { session.release(); heldKey = 0; }
+            if (input.isKeyDown(heldKey)) target.drag(cellX, cellY, false, input.isShiftDown());
+            else { target.release(); heldKey = 0; }
             return;
         }
         if (MenuInput.textKeyPressed(input, GLFW_KEY_ESCAPE)) { back(); return; }
         if (typed.contains("?") || MenuInput.textKeyPressed(input, GLFW_KEY_F1)) { help(); return; }
-        if (sheets.open() || starting) return;
-        for (Command command : commands.all()) if (command.pressed(input) && command.enabled().getAsBoolean()) { command.run().run(); return; }
+        if (sheets.open()) return;
+        for (Command command : commands.all()) if (command.pressed(input)) {
+            if (commands.outOfSight(command)) { outOfSight(); return; }
+            if (command.enabled().getAsBoolean()) { command.run().run(); return; }
+        }
         if (!input.isAnyModifierDown()) for (int digit = 0; digit <= 9; digit++)
-            if (MenuInput.textKeyPressed(input, GLFW_KEY_0 + digit)) { chooseColor(digit); return; }
+            if (MenuInput.textKeyPressed(input, GLFW_KEY_0 + digit)) {
+                if (ground != null) groundPage.digit(digit); else if (tab == Tab.BEHAVIOUR) outOfSight(); else chooseColor(digit);
+                return;
+            }
         if (tab == Tab.BEHAVIOUR) return;
         int dx = arrow(input, GLFW_KEY_RIGHT) - arrow(input, GLFW_KEY_LEFT), dy = arrow(input, GLFW_KEY_DOWN) - arrow(input, GLFW_KEY_UP);
-        if ((dx != 0 || dy != 0) && (input.isShiftDown() || session.carriedArea() != null)) { session.nudge(dx, dy); return; }
+        if ((dx != 0 || dy != 0) && (ground == null && input.isShiftDown() || target.carriedArea() != null)) { target.nudge(dx, dy); return; }
         moveCursor(input);
         if (!MenuInput.textKeyPressed(input, GLFW_KEY_ENTER) || input.isAnyModifierDown() && !input.isShiftDown()) return;
-        if (session.floating()) { session.deselect(); return; }
+        if (target.floating()) { target.deselect(); return; }
         if (!keyCursor || held != Held.NONE) return;
         heldKey = GLFW_KEY_ENTER;
-        session.press(cellX, cellY, false, input.isShiftDown());
+        target.press(cellX, cellY, false, input.isShiftDown());
     }
+
+    /** Nothing may change that is not on show. */
+    private void outOfSight() { say(text("editor.sprite_studio.toast.no_picture")); }
 
     private static int arrow(InputHandler input, int key) { return MenuInput.textKeyRepeated(input, key) ? 1 : 0; }
 
     private void moveCursor(InputHandler input) {
         int dx = arrow(input, GLFW_KEY_RIGHT) - arrow(input, GLFW_KEY_LEFT), dy = arrow(input, GLFW_KEY_DOWN) - arrow(input, GLFW_KEY_UP);
         if (dx == 0 && dy == 0) return;
-        var creation = session().creation();
-        if (!keyCursor && !inside(cellX, cellY)) { cellX = creation.width() / 2; cellY = creation.height() / 2; }
+        var target = canvasOf();
+        if (!keyCursor && !(overCanvas && inside(cellX, cellY))) {
+            // The mouse is elsewhere, so the cursor starts in the middle of what is on screen.
+            cellX = view.cellX(canvasWidth / canvasUnit / 2);
+            cellY = view.cellY(canvasHeight / canvasUnit / 2);
+        }
         keyCursor = true;
-        cellX = Math.clamp(cellX + dx, 0, creation.width() - 1);
-        cellY = Math.clamp(cellY + dy, 0, creation.height() - 1);
+        // Whole pieces of ground are aimed from cell to cell.
+        int step = ground() != null && ground().byCell() ? GroundSession.CELL : 1;
+        cellX = Math.clamp(cellX + dx * step, 0, target.width() - 1);
+        cellY = Math.clamp(cellY + dy * step, 0, target.height() - 1);
         view.reveal(cellX, cellY);
     }
 
-    /** One level back: put things down first, then the drawing page. Leaving takes a button, so Esc never surprises. */
+    /**
+     * One level back: what a held button is doing is given up and things are put down first, then comes the page a list or a
+     * tab was opened from. Leaving takes a button, so Esc never surprises.
+     */
     private void back() {
         var session = session();
-        if (sheets.open()) sheets.close();
-        else if (ImGui.isPopupOpen("", imgui.flag.ImGuiPopupFlags.AnyPopup)) kit.dismiss = true;
-        else if (starting) starting = false;
-        else if (session.stroking() || session.floating()) finishPendingEdits();
+        if (sheets.open()) { sheets.close(); return; }
+        if (ui.dismissPopup()) return;
+        if (session == null) leave();
+        else if (page != Page.WORK) { if (canLeavePage()) leavePage(); else leave(); }
+        else if (held != Held.NONE || heldKey != 0) {
+            // Letting go afterwards does nothing.
+            if (held != Held.PAN) canvasOf().cancel();
+            held = Held.NONE;
+            heldKey = 0;
+        }
+        else if (colours.giveUp()) { }
+        else if (ground() != null) { if (ground().carriedArea() != null) ground().deselect(); }
+        else if (session.floating()) finishPendingEdits();
         else if (colours.blending()) colours.blendOff();
         else if (session.carriedArea() != null) session.deselect();
         else if (tab == Tab.BEHAVIOUR) tab(Tab.DRAW);
@@ -606,31 +787,140 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
         if (session == null) return;
         session.settle();
         session.endChange();
+        if (ground() != null) ground().settle();
     }
 
     private void leave() { finishPendingEdits(); workspace.deactivate(); }
 
+    // ---------------------------------------------------------------- pages to choose from
+
+    /** Whether the page that is open was opened from a sprite or the list of sprites; otherwise the way back is the level. */
+    private boolean canLeavePage() {
+        boolean sprites = look() != null || !session().shown().creations().isEmpty();
+        return page == Page.LOOKS ? !workspace.looksFirst() : sprites;
+    }
+
+    private void leavePage() { page = Page.WORK; chooseFirst(); }
+
+    /** Without a sprite to work on the studio is at the page that starts one, such as after undoing the first. */
+    private void chooseFirst() { if (page == Page.WORK && session() != null && ground() == null && session().creation() == null) page = Page.START; }
+
+    void openLook(String key) {
+        workspace.openLook(key);
+        page = Page.WORK;
+        tab = Tab.DRAW;
+        shownSprite = null;
+        playing = session().creation().frames().size() > 1;
+    }
+
+    /** Has every pose drawn in the level's colours again. */
+    void levelColors() {
+        finishPendingEdits();
+        session().change(look().inLevelColors(session().library()));
+    }
+
+    /** Shows the game's own picture for as long as {@code held}. */
+    void peek(boolean held) { peeking = held; }
+
+    /** Whether the game's own picture is on show instead of the creator's. */
+    boolean original() {
+        return look() != null && page == Page.WORK && !sheets.open() && (peeking || keyPeeks);
+    }
+
+    void makeProject() {
+        String made = switch (workspace.makeProject()) {
+            case NONE -> null;
+            case COPIED -> workspace.painting() ? text("editor.sprite_studio.ground.ready") : text("editor.sprite_studio.toast.project");
+            case TRIMMED -> workspace.painting() ? text("editor.sprite_studio.ground.ready") : text("editor.sprite_studio.toast.trimmed_project");
+            case FRESH -> workspace.painting() ? text("editor.sprite_studio.ground.fresh") : text("editor.sprite_studio.toast.fresh_project");
+        };
+        if (made == null) return;
+        enter();
+        say(made);
+    }
+
+    // ---------------------------------------------------------------- pictures in and out
+
+    /** Shows what a file would become, or says in plain words why it cannot be used. */
+    void open(Path file) {
+        try {
+            boolean sprite = SpriteStudioFiles.isSprite(file);
+            finishPendingEdits();
+            sheets.bring(file, sprite);
+            // Sprites join the project's own, whatever is open.
+            if (sprite && look() != null) { workspace.openSprites(); leavePage(); }
+        } catch (IOException | IllegalArgumentException unusable) {
+            say(text("editor.sprite_studio.import.unusable"));
+        }
+    }
+
+    void imported(String words) {
+        sheets.close();
+        page = Page.WORK;
+        tab = Tab.DRAW;
+        if (!words.isEmpty()) say(words);
+    }
+
+    private void save(SpriteStudioFiles.Kind kind) {
+        finishPendingEdits();
+        sheets.ask(switch (kind) {
+            case PICTURE -> text("editor.sprite_studio.command.save_picture");
+            case SHEET -> text("editor.sprite_studio.command.save_sheet");
+            case SPRITE -> text("editor.sprite_studio.command.share");
+        }, text("editor.action.save"), SpriteStudioFiles.suggest(session().creation().name(), kind).toAbsolutePath().normalize().toString(), SpriteStudioSheets.MAX_PATH, path -> {
+            try {
+                Path wanted = Path.of(path);
+                if (wanted.getFileName() == null) return text("editor.sprite_studio.save.failed");
+                Path file = SpriteStudioFiles.save(session(), kind, wanted);
+                say(text("editor.sprite_studio.toast.saved", Map.of("file", String.valueOf(file.getFileName()), "folder", String.valueOf(file.getParent().getFileName()))));
+                return null;
+            } catch (FileAlreadyExistsException taken) {
+                return text("editor.sprite_studio.save.taken");
+            } catch (IOException | InvalidPathException unusable) {
+                return text("editor.sprite_studio.save.failed");
+            }
+        });
+    }
+
     // ---------------------------------------------------------------- what the shared commands ask for
 
+    SpriteStudioSheets sheets() { return sheets; }
     SpriteStudioWorkspace workspace() { return workspace; }
     SpriteStudioCommands commands() { return commands; }
     /** The name a level line's colours get when the sprite takes its own copy. */
     String paletteName() { return SpriteStudioText.paletteName(session().creation().name()); }
+    /** What the canvas and its tools draw on. */
+    private SpriteStudioCanvas canvasOf() { return ground() != null ? ground() : session(); }
 
     @Override public SpriteStudioSession session() { return workspace.session(); }
+    @Override public SpriteStudioLook look() { return workspace.look(); }
+    @Override public GroundSession ground() { return workspace.ground(); }
+    @Override public void groundMode(GroundSession.Mode mode) {
+        finishPendingEdits();
+        ground().mode(mode);
+        groundPage.restart();
+    }
     @Override public SpriteStudioView view() { return view; }
     @Override public Tab tab() { return tab; }
     @Override public void tab(Tab next) {
         finishPendingEdits();
         colours.blendOff();
-        tab = next == Tab.BEHAVIOUR ? next : Tab.DRAW;
-        starting = false;
+        tab = next == Tab.BEHAVIOUR && look() == null ? next : Tab.DRAW;
+        page = Page.WORK;
         shownSprite = null;
     }
     @Override public boolean playing() { return playing; }
     @Override public void playing(boolean value) { playing = value; }
+    /** Where the pointer or cursor is, or else in the middle. */
+    @Override public void pasteOnGround() {
+        boolean here = pointed();
+        ground().paste(here ? cellX : view.middleX(), here ? cellY : view.middleY());
+    }
+    @Override public String keyName(int key) { return workspace.host().keyName(key); }
+    /** What was said last, while it is on show. */
+    String said() { return kit.tick < toastUntil ? toast : ""; }
     @Override public void say(String words) { toast = words; toastUntil = kit.tick + TOAST; }
-    @Override public void tool(Tool tool) { session().tool(tool); }
+    @Override public void tool(Tool tool) { canvasOf().tool(tool); }
     @Override public void chooseColor(int index) {
         if (colours.blendWith(index)) return;
         session().color(index);
@@ -655,23 +945,99 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
     @Override public void duplicate() {
         if (session().duplicate(SpriteStudioText.copyName(session().creation().name()))) say(text("editor.sprite_studio.toast.duplicated"));
     }
+
+    @Override public boolean canUndo() { return ground() != null ? ground().canUndo() : session().canUndo(); }
+    @Override public boolean canRedo() { return ground() != null ? ground().canRedo() : session().canRedo(); }
+    @Override public void undo() { if (ground() != null) ground().undo(); else step(session().undoTarget(), () -> { workspace.undo(); showChange(); }); }
+    @Override public void redo() { if (ground() != null) ground().redo(); else step(session().redoTarget(), () -> { workspace.redo(); showChange(); }); }
+
+    /** From the page that starts a sprite the history leads back to the sprite it changed, such as the last one after it was deleted. */
+    private void showChange() { if (page == Page.START && session().creation() != null) page = Page.WORK; }
+
+    /** Goes through the history; a sprite that stands in the level only leaves it when the creator says so. */
+    private void step(CreationLibrary target, Runnable run) {
+        var stranded = workspace.stranded(target);
+        Runnable now = () -> {
+            for (var creation : stranded) workspace.removeFromLevel(creation.id());
+            run.run();
+        };
+        for (var creation : stranded.reversed()) {
+            Runnable next = now;
+            now = () -> askToDelete(creation, List.of(), next);
+        }
+        now.run();
+    }
+
     @Override public void delete() {
+        finishPendingEdits();
+        var creation = session().creation();
+        var users = session().library().usersOf(creation.id());
+        if (workspace.placed(creation.id()) == 0 && users.isEmpty()) deleteNow();
+        else askToDelete(creation, users, () -> { workspace.removeFromLevel(creation.id()); deleteNow(); });
+    }
+
+    private void deleteNow() {
         String name = session().creation().name();
         session().delete();
         say(UiMessages.text("editor.sprite_studio.toast.deleted", Map.of("name", name)));
     }
-    @Override public void newSprite() { finishPendingEdits(); starting = true; }
-    @Override public void gallery() { showGallery = !showGallery; }
+
+    /** Says which sprites use this one and how many of it stand in the level before it goes. */
+    private void askToDelete(CreationDefinition creation, List<CreationDefinition> users, Runnable run) {
+        String name = creation.name();
+        int placed = workspace.placed(creation.id());
+        var words = new ArrayList<String>();
+        if (!users.isEmpty()) {
+            // A long list says no more than its beginning.
+            var named = new ArrayList<>(users.stream().limit(3).map(CreationDefinition::name).toList());
+            if (users.size() > 3) named.add(text("editor.sprite_studio.delete.more", Map.of("count", users.size() - 3)));
+            String names = ListFormatter.getInstance(UiMessages.locale()).format(named);
+            words.add(text("editor.sprite_studio.delete.used", Map.of("names", names, "name", name, "count", users.size())));
+        }
+        if (placed > 0) words.add(text("editor.sprite_studio.delete.placed", Map.of("name", name, "count", placed)));
+        sheets.question(text("editor.sprite_studio.delete.title", Map.of("name", name)), String.join(" ", words), Icon.DELETE,
+                placed > 0 ? text("editor.sprite_studio.delete.yes") : text("editor.sprite_studio.command.delete"), run, text("editor.sprite_studio.delete.no"), () -> { });
+    }
+
+    /** Changes colours. When other sprites have the same ones, the creator says first which sprites are meant. */
+    void recolour(Runnable edit) {
+        var others = session().sharers();
+        if (others.isEmpty()) { edit.run(); return; }
+        var count = Map.of("count", others.size());
+        boolean separate = session().canSeparate();
+        sheets.question(text("editor.sprite_studio.shared.title"), separate ? text("editor.sprite_studio.shared.text", count) : text("editor.sprite_studio.shared.full", count), Icon.COLORS,
+                text("editor.sprite_studio.shared.all"), () -> { session().changeTogether(); edit.run(); session().endChange(); },
+                separate ? text("editor.sprite_studio.shared.only") : text("editor.sprite_studio.shared.leave"), () -> { if (separate) session().changeSeparately(paletteName(), edit); });
+    }
+
+    @Override public void newSprite() { finishPendingEdits(); page = Page.START; }
+    /** Shows or hides the panel with the sprites; from a look it goes back to them. */
+    @Override public void gallery() {
+        if (look() == null) { showGallery = !showGallery; return; }
+        workspace.openSprites();
+        shownSprite = null;
+        leavePage();
+    }
     @Override public void help() { finishPendingEdits(); sheets.help(); }
+
+    @Override public boolean has(SpriteStudioCommands.Extra extra) { return true; }
+    @Override public void run(SpriteStudioCommands.Extra extra) {
+        switch (extra) {
+            case LOOKS -> { finishPendingEdits(); workspace.openSprites(); page = Page.LOOKS; }
+            case IMPORT -> { finishPendingEdits(); sheets.browse(); }
+            case SAVE_PICTURE -> save(SpriteStudioFiles.Kind.PICTURE);
+            case SAVE_SHEET -> save(SpriteStudioFiles.Kind.SHEET);
+            case SHARE -> save(SpriteStudioFiles.Kind.SPRITE);
+            case SAVE_PROJECT -> { finishPendingEdits(); workspace.host().saveProject(); }
+        }
+    }
 
     void started(CreationDefinition created, String words) {
         if (created == null) return;
-        starting = false;
+        page = Page.WORK;
         tab = Tab.DRAW;
         if (!words.isEmpty()) say(words);
     }
-    boolean canLeaveStart() { return !session().shown().creations().isEmpty(); }
-    void stopStarting() { starting = false; }
 
     @Override public void close() { kit.close(); }
 }

@@ -80,7 +80,7 @@ final class Ui {
     void paragraph(String value) { paragraph(value, ImGui.getColorU32(ImGuiCol.Text)); }
     void dimParagraph(String value) { paragraph(value, faded(EditorChromeTheme.TEXT_DIM)); }
 
-    private void paragraph(String value, int color) { paragraph(value, color, mirrored()); }
+    void paragraph(String value, int color) { paragraph(value, color, mirrored()); }
 
     private void paragraph(String value, int color, boolean mirrored) {
         float room = ImGui.getContentRegionAvailX(), x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
@@ -219,14 +219,28 @@ final class Ui {
         return pressed;
     }
 
+    /** Esc was pressed over an open menu or list; whichever is open closes itself in the next frame. */
+    boolean dismiss;
+
+    /** Call at the start of an open popup; menus and drop-downs do it themselves. */
+    void popup() { if (dismiss) ImGui.closeCurrentPopup(); }
+
+    /** Whether Esc has something to close; asks for it at once. */
+    boolean dismissPopup() { return dismiss = ImGui.isPopupOpen("", imgui.flag.ImGuiPopupFlags.AnyPopup); }
+
     boolean beginMenu(String label) {
-        if (drawable(label)) return ImGui.beginMenu(label);
+        if (drawable(label)) return opened(ImGui.beginMenu(label));
         // Opening the menu makes its popup the current window, so take the bar's own list first.
         var list = ImGui.getWindowDrawList();
         float x = ImGui.getCursorScreenPosX() + (float) Math.floor(ImGui.getStyle().getItemSpacingX() / 2);
         float y = ImGui.getWindowPosY() + (ImGui.getWindowHeight() - size.pixels) / 2;
         boolean open = ImGui.beginMenu(blank(label) + TAIL + label);
         text.draw(list, size, x, y, ImGui.getColorU32(ImGuiCol.Text), label);
+        return opened(open);
+    }
+
+    private boolean opened(boolean open) {
+        if (open) popup();
         return open;
     }
 
@@ -267,7 +281,7 @@ final class Ui {
         boolean open = ImGui.beginCombo(id, "");
         String shown = text.fit(preview, width - ImGui.getFrameHeight() - 2 * padding, size);
         text.draw(list, size, x + padding, y + ImGui.getStyle().getFramePaddingY(), ImGui.getColorU32(ImGuiCol.Text), shown);
-        return open;
+        return opened(open);
     }
 
     /** A slider whose knob carries {@code words} around its number. */
