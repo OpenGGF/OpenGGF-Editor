@@ -14,6 +14,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.BitSet;
 
 import static org.lwjgl.glfw.GLFW.*;
 
@@ -203,16 +204,38 @@ public final class EditorChromeHost implements AutoCloseable {
         io.clearEventsQueue();
         io.clearInputKeys();
         io.clearInputMouse();
+        heldModifiers.clear();
     }
 
     public void onFocus(boolean focused) {
         if (initialized) ImGui.getIO().addFocusEvent(focused);
     }
 
+    /** Left and right Shift, Ctrl, Alt and Super, as far as they went down here. */
+    private final BitSet heldModifiers = new BitSet();
+
+    /**
+     * With the event of a modifier key itself, Linux windows report the modifiers from before it: none when Shift goes
+     * down, Shift when it comes up. Windows and macOS report those after it.
+     */
+    private int modifiers(int glfwKey, boolean down, int mods) {
+        if (glfwKey < GLFW_KEY_LEFT_SHIFT || glfwKey > GLFW_KEY_RIGHT_SUPER) return mods;
+        heldModifiers.set(glfwKey, down);
+        int other = glfwKey < GLFW_KEY_RIGHT_SHIFT ? glfwKey + 4 : glfwKey - 4;
+        int own = switch (Math.min(glfwKey, other)) {
+            case GLFW_KEY_LEFT_SHIFT -> GLFW_MOD_SHIFT;
+            case GLFW_KEY_LEFT_CONTROL -> GLFW_MOD_CONTROL;
+            case GLFW_KEY_LEFT_ALT -> GLFW_MOD_ALT;
+            default -> GLFW_MOD_SUPER;
+        };
+        return down || heldModifiers.get(other) ? mods | own : mods & ~own;
+    }
+
     public void onKey(int glfwKey, int action, int mods) {
         if (!initialized || action == GLFW_REPEAT && glfwKey == GLFW_KEY_UNKNOWN) return;
         ImGuiIO io = ImGui.getIO();
         boolean down = action != GLFW_RELEASE;
+        mods = modifiers(glfwKey, down, mods);
         io.addKeyEvent(ImGuiKey.ImGuiMod_Ctrl, (mods & GLFW_MOD_CONTROL) != 0);
         io.addKeyEvent(ImGuiKey.ImGuiMod_Shift, (mods & GLFW_MOD_SHIFT) != 0);
         io.addKeyEvent(ImGuiKey.ImGuiMod_Alt, (mods & GLFW_MOD_ALT) != 0);

@@ -154,8 +154,8 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
                     ImGui.end();
                 }
             }
-            // Over the picture, so it never covers the frames a press has just changed.
-            if (work && tab == Tab.DRAW) toast(canvasX, canvasY + canvasHeight, canvasWidth);
+            // Over the picture, so it never covers the frames a press has just changed; below a question, so it never covers its answers.
+            if (work && tab == Tab.DRAW && !sheets.open()) toast(canvasX, canvasY + canvasHeight, canvasWidth);
             else toast(x, y + height - STATUS, width);
             sheets.sheet();
         } finally { ImGui.popFont(); }
@@ -337,6 +337,7 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
         String shown = ui.text().fit(session().creation().name(), room - 44, DesktopText.Size.TITLE);
         float width = ui.text().width(shown, DesktopText.Size.TITLE) + 44;
         if (ImGui.invisibleButton("##name", width, StudioKit.WIDE)) kit.queue.accept(this::rename);
+        kit.mark("rename");
         float x = ImGui.getItemRectMinX(), y = ImGui.getItemRectMinY();
         var list = ImGui.getWindowDrawList();
         boolean hot = ImGui.isItemHovered();

@@ -56,9 +56,9 @@ class TestSpriteStudio {
         assertEquals(0, session.pixel(4, 3));
 
         bench.click("color9");
-        bench.press(GLFW_KEY_LEFT_ALT, GLFW_MOD_ALT, GLFW_PRESS);
+        bench.press(GLFW_KEY_LEFT_ALT, 0, GLFW_PRESS);
         bench.stroke(LEFT, 2, 3);
-        bench.press(GLFW_KEY_LEFT_ALT, 0, GLFW_RELEASE);
+        bench.press(GLFW_KEY_LEFT_ALT, GLFW_MOD_ALT, GLFW_RELEASE);
         assertEquals(5, session.color(), "Alt picks the colour under the pointer");
         assertEquals(5, session.pixel(2, 3));
 
@@ -242,6 +242,36 @@ class TestSpriteStudio {
         bench.mouse(LEFT, false);
         assertEquals(word, session.colors()[5], "The rest of the way does nothing");
         assertTrue(bench.workspace.active());
+    }
+
+    /** As a window on Linux reports it: the event of Shift itself carries the modifiers from before it. */
+    @Test void shiftCountsWhileItIsHeldAndNoLonger() {
+        start("snail");
+        var session = bench.session();
+        bench.key(GLFW_KEY_R, 0);
+        bench.stroke(LEFT, 2, 3, 12, 6);
+        var plain = session.creation();
+        bench.key(GLFW_KEY_Z, GLFW_MOD_CONTROL);
+        bench.press(GLFW_KEY_LEFT_SHIFT, 0, GLFW_PRESS);
+        bench.press(GLFW_KEY_RIGHT_SHIFT, GLFW_MOD_SHIFT, GLFW_PRESS);
+        bench.press(GLFW_KEY_RIGHT_SHIFT, GLFW_MOD_SHIFT, GLFW_RELEASE);
+        bench.stroke(LEFT, 2, 3, 12, 6);
+        assertNotEquals(plain, session.creation(), "Shift makes it a square");
+        bench.press(GLFW_KEY_LEFT_SHIFT, GLFW_MOD_SHIFT, GLFW_RELEASE);
+        session.undo();
+        bench.stroke(LEFT, 2, 3, 12, 6);
+        assertEquals(plain, session.creation());
+    }
+
+    @Test void aDoubleClickOnTheNameStillLetsYouType() {
+        start("snail");
+        bench.click("rename");
+        bench.frames(4);
+        bench.mouse(LEFT, true);
+        bench.mouse(LEFT, false);
+        bench.type("Emil");
+        bench.key(GLFW_KEY_ENTER, 0);
+        assertEquals("Emil", bench.session().creation().name());
     }
 
     @Test void nothingChangesOutOfSightOnTheBehaviourPage() {

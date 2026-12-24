@@ -52,6 +52,7 @@ final class SpriteStudioSheets {
     private Sheet sheet = Sheet.NONE;
     /** A sheet that has just opened takes the keyboard once. */
     private boolean opening;
+    private long openedAt;
     private int sizeWidth, sizeHeight, anchorX, anchorY = 1;
     /** What the sheet for a name or a path says over the line to type in and on its button. */
     private String asked = "", done = "";
@@ -369,7 +370,10 @@ final class SpriteStudioSheets {
     /** The browser, for tests that choose a file. */
     SpriteStudioImports imports() { return imports; }
 
-    private void open(Sheet next) { sheet = next; opening = true; }
+    private void open(Sheet next) { sheet = next; opening = true; openedAt = kit.tick; }
+
+    /** Whether a click may still be the second half of the double click that opened the sheet. */
+    private boolean fresh() { return kit.tick - openedAt < 30; }
 
     /** The open sheet over the dimmed studio, with its title and a way out. */
     void sheet() {
@@ -412,7 +416,7 @@ final class SpriteStudioSheets {
             default -> nameSheet();
         }
         // A click beside a sheet puts it away, except while a name is being typed.
-        boolean beside = now != Sheet.NAME && !opening && ImGui.isMouseClicked(0) && !ImGui.isWindowHovered(ImGuiHoveredFlags.ChildWindows | ImGuiHoveredFlags.AllowWhenBlockedByActiveItem);
+        boolean beside = now != Sheet.NAME && !fresh() && ImGui.isMouseClicked(0) && !ImGui.isWindowHovered(ImGuiHoveredFlags.ChildWindows | ImGuiHoveredFlags.AllowWhenBlockedByActiveItem);
         if (closes || beside || now == Sheet.NAME && ImGui.isKeyPressed(ImGuiKey.Escape)) close();
         opening = false;
         if (sheet == Sheet.NONE) ImGui.closeCurrentPopup();
@@ -420,7 +424,7 @@ final class SpriteStudioSheets {
     }
 
     private void nameSheet() {
-        if (opening) ImGui.setKeyboardFocusHere();
+        if (opening || fresh() && ImGui.isMouseReleased(0)) ImGui.setKeyboardFocusHere();
         ImGui.setNextItemWidth(-1);
         boolean entered = ui.input("##name", answer, "", ImGuiInputTextFlags.EnterReturnsTrue | ImGuiInputTextFlags.AutoSelectAll);
         kit.mark("answer");

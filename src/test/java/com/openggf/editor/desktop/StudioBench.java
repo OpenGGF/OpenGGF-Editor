@@ -308,15 +308,16 @@ final class StudioBench implements AutoCloseable {
     }
 
     void press(int key, int mods, int action) {
-        if (action == GLFW_PRESS) modifiers(mods, GLFW_PRESS);
+        boolean modifier = key >= GLFW_KEY_LEFT_SHIFT && key <= GLFW_KEY_RIGHT_SUPER;
+        if (action == GLFW_PRESS && !modifier) modifiers(mods, GLFW_PRESS);
         if (chrome.key(key, action, mods)) input.handleKeyEvent(key, action);
-        if (action == GLFW_RELEASE) modifiers(mods, GLFW_RELEASE);
+        if (action == GLFW_RELEASE && !modifier) modifiers(mods, GLFW_RELEASE);
     }
 
     private void modifiers(int mods, int action) {
-        if ((mods & GLFW_MOD_CONTROL) != 0) modifier(GLFW_KEY_LEFT_CONTROL, action == GLFW_PRESS ? mods : 0, action);
-        if ((mods & GLFW_MOD_SHIFT) != 0) modifier(GLFW_KEY_LEFT_SHIFT, action == GLFW_PRESS ? mods : 0, action);
-        if ((mods & GLFW_MOD_ALT) != 0) modifier(GLFW_KEY_LEFT_ALT, action == GLFW_PRESS ? mods : 0, action);
+        if ((mods & GLFW_MOD_CONTROL) != 0) modifier(GLFW_KEY_LEFT_CONTROL, action == GLFW_PRESS ? 0 : mods, action);
+        if ((mods & GLFW_MOD_SHIFT) != 0) modifier(GLFW_KEY_LEFT_SHIFT, action == GLFW_PRESS ? 0 : mods, action);
+        if ((mods & GLFW_MOD_ALT) != 0) modifier(GLFW_KEY_LEFT_ALT, action == GLFW_PRESS ? 0 : mods, action);
     }
 
     private void modifier(int key, int mods, int action) { if (chrome.key(key, action, mods)) input.handleKeyEvent(key, action); }
