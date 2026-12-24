@@ -60,6 +60,7 @@ final class EditorIcons {
     static final String ZOOM_OUT = "";
     static final String MAXIMIZE = "";
     static final String IMAGE_PLUS = "";
+    static final String SHARE = "";
     static final String REPEAT = "";
     static final String SKIP_BACK = "";
     static final String SKIP_FORWARD = "";

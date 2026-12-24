@@ -29,7 +29,7 @@ class TestDesktopWording {
     /** Names of keys on a keyboard, shown as they are printed on it. */
     private static final Pattern KEYBOARD = Pattern.compile("(?: *\\(?(?:(?:Ctrl|Shift|Alt)\\+)*(?:F\\d+|Shift|Alt|Esc|Del|Enter|Tab|Space|Home|[A-Z0-9.,+=/-])\\)?| / )+");
     /** Ids no one sees, message arguments, resources and number formats. A shown word has a capital or a space. */
-    private static final Pattern INTERNAL = Pattern.compile("#{2,3}[^ ]*|/[\\w/.-]+|[a-z.-]+/.*|\\.\\w+|%[^ ]*|\\$%.*|[a-z][A-Za-z0-9-]*|#version.*");
+    private static final Pattern INTERNAL = Pattern.compile("openggf:[a-z-]+|#{2,3}[^ ]*|/[\\w/.-]+|[a-z.-]+/.*|\\.\\w+|%[^ ]*|\\$%.*|[a-z][A-Za-z0-9-]*|#version.*");
     private static final Pattern NOT_SHOWN = Pattern.compile("throw new|Exception\\(|LOGGER|getProperty|requireNonNull|getID\\(|pushID\\(|equals\\(|case \"|selectable\\($|setDragDropPayload|acceptDragDropPayload");
     private static final Pattern WORD = Pattern.compile("\\p{L}{2}");
 

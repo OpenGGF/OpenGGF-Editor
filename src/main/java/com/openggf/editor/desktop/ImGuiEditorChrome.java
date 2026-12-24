@@ -5,6 +5,7 @@ import com.openggf.editor.EditorCommandPalette;
 import com.openggf.editor.EditorWindowChrome;
 import com.openggf.editor.stageplay.StageplayWorkspace;
 import com.openggf.editor.stageplay.StageplayWorkspace.Action;
+import com.openggf.i18n.UiMessages;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayDeque;
@@ -108,13 +109,19 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
                 var palette = EditorCommandPalette.forController(engine.controller());
                 shell.setEditDispatcher(pending::addLast);
                 canvas = shell.draw(new EditorChromeShell.Frame(engine.controller(),
-                        action -> pending.addLast(() -> engine.dispatch(action)),
+                        action -> pending.addLast(() -> engine.dispatch(action)), engine.spriteStudio(),
                         queued(palette.extraCommands(EditorCommandPalette.Group.PROJECT)),
                         queued(palette.extraCommands(EditorCommandPalette.Group.PLAYTEST)),
-                        queued(palette.extraCommands(EditorCommandPalette.Group.EDITOR)),
+                        queued(workspaces(palette)),
                         game[0], game[1], game[2], game[3], game[4]));
             }
         } finally { host.endFrameAndRender(); }
+    }
+
+    /** Route tapes are only drawn by the engine's own editor; here the command would open nothing. */
+    static List<EditorCommandPalette.HostCommand> workspaces(EditorCommandPalette palette) {
+        return palette.extraCommands(EditorCommandPalette.Group.EDITOR).stream()
+                .filter(command -> !command.label().equals(UiMessages.text("editor.host.route_tapes_workspace"))).toList();
     }
 
     private List<EditorCommandPalette.HostCommand> queued(List<EditorCommandPalette.HostCommand> commands) {
@@ -130,6 +137,7 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
             // The tick that leaves is the studio's too: its last key must not reach the level.
             return true;
         }
+        if (shell != null) shell.sprites().tick();
         boolean wasStageplay = stageplayActive();
         boolean nativeForm = wasStageplay && handlesMenu(engine.stageplay().menu());
         menuController = com.openggf.control.MenuInput.controller(input);
@@ -144,6 +152,7 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
     private boolean stageplayActive() { return engine != null && engine.stageplay() != null && engine.stageplay().active(); }
 
     SpriteStudioShell spriteStudio() { return spriteStudio; }
+    EditorChromeShell levelEditor() { return shell; }
 
     private boolean studioActive() { return engine != null && engine.spriteStudio() != null && engine.spriteStudio().active(); }
 

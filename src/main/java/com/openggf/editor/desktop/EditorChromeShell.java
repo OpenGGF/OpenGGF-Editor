@@ -10,12 +10,14 @@ import com.openggf.editor.EditorInputHandler.Action;
 import com.openggf.editor.EditorSpawnEditMode;
 import com.openggf.editor.EditorStockObjectPalette;
 import com.openggf.editor.LevelEditorController;
+import com.openggf.editor.sprite.SpriteStudioWorkspace;
 import com.openggf.level.Block;
 import com.openggf.level.Chunk;
 import com.openggf.level.ChunkDesc;
 import com.openggf.level.MutableLevel;
 import com.openggf.level.PatternDesc;
 import com.openggf.level.objects.ObjectSpawn;
+import com.openggf.level.objects.authored.AuthoredObjectProperties;
 import com.openggf.i18n.UiMessages;
 import imgui.ImDrawList;
 import imgui.ImGui;
@@ -46,9 +48,9 @@ import static com.openggf.i18n.UiMessages.text;
 public final class EditorChromeShell implements AutoCloseable {
     /**
      * Inputs the shell reads each frame; the engine owns all of them. The commands are in the engine's
-     * groups: files and projects, ways to play, and the other workspaces.
+     * groups: files and projects, ways to play, and the other workspaces. The studio is null without custom sprites.
      */
-    public record Frame(LevelEditorController controller, Consumer<Action> dispatch,
+    public record Frame(LevelEditorController controller, Consumer<Action> dispatch, SpriteStudioWorkspace studio,
                         List<EditorCommandPalette.HostCommand> projects, List<EditorCommandPalette.HostCommand> playtests,
                         List<EditorCommandPalette.HostCommand> workspaces,
                         int gameX, int gameY, int gameWidth, int gameHeight, int gameScale) {
@@ -71,6 +73,7 @@ public final class EditorChromeShell implements AutoCloseable {
     private final EditorTileAtlas atlas = new EditorTileAtlas();
     private final EditorTileAtlas ghostAtlas = new EditorTileAtlas();
     private final com.openggf.editor.render.EditorObjectPreviewCache objectArt = new com.openggf.editor.render.EditorObjectPreviewCache();
+    private final SpriteLibrary sprites;
     private boolean showInternalObjects;
     private String revealedObjectSelection;
     private float libraryRight, inspectorLeft;
@@ -79,7 +82,12 @@ public final class EditorChromeShell implements AutoCloseable {
     private final ImString commandFilter = new ImString(64);
     private final float[] thumbnailSize = {64f};
     private java.util.function.Consumer<Runnable> edits = Runnable::run;
-    public void setEditDispatcher(java.util.function.Consumer<Runnable> dispatcher) { edits = java.util.Objects.requireNonNull(dispatcher); }
+    public void setEditDispatcher(java.util.function.Consumer<Runnable> dispatcher) {
+        edits = java.util.Objects.requireNonNull(dispatcher);
+        sprites.edits(dispatcher);
+    }
+
+    SpriteLibrary sprites() { return sprites; }
     private float toolbarRight;
     private boolean toolbarStart;
     private boolean layoutBuilt;
@@ -91,6 +99,7 @@ public final class EditorChromeShell implements AutoCloseable {
 
     public EditorChromeShell(EditorChromeHost host) {
         this.host = host;
+        sprites = new SpriteLibrary(host);
     }
 
     public Area draw(Frame frame) {
@@ -134,7 +143,10 @@ public final class EditorChromeShell implements AutoCloseable {
                 action(frame, EditorIcons.SAVE, Action.SAVE, true);
                 action(frame, EditorIcons.DOWNLOAD, Action.EXPORT, true);
                 ImGui.separator();
-                for (var command : frame.projects()) if (ui.menuItem(command.label(), command.shortcut())) command.action().run();
+                for (var command : frame.projects()) {
+                    if (startsGroup(command)) ImGui.separator();
+                    if (ui.menuItem(command.label(), command.shortcut())) command.action().run();
+                }
                 ImGui.endMenu();
             }
             if (ui.beginMenu(text("editor.menu.group.edit"))) {
@@ -181,6 +193,12 @@ public final class EditorChromeShell implements AutoCloseable {
         return height;
     }
 
+    /** Whether a project command begins a new part of the long file menu: the level, sharing, campaigns, bringing things in, leaving. */
+    private static boolean startsGroup(EditorCommandPalette.HostCommand command) {
+        return List.of(text("editor.welcome.check.menu_label"), text("share.menu.command"), text("editor.editor_project_workspace.campaign_levels_jo1x7j"),
+                text("editor.editor_project_workspace.import_art_1w396dk"), text("editor.editor_project_workspace.close_project_qnwtld")).contains(command.label());
+    }
+
     /** What the engine calls an action, in the language on screen. */
     private static String label(Action action) { return EditorCommandPalette.descriptor(action).label(); }
 
@@ -208,7 +226,9 @@ public final class EditorChromeShell implements AutoCloseable {
         if (ImGui.begin("##toolbar", FIXED_WINDOW)) {
             ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, 8, TOOLBAR_ROW - ImGui.getFrameHeight());
             String playtest = text("editor.editor_hud.playtest_w5m8km");
-            float side = ImGui.getFrameHeight(), buttons = 3 * (side + 6) + 4 + ui.buttonWidth(EditorIcons.PLAY, playtest);
+            String share = text("share.menu.command");
+            var sharing = frame.projects().stream().filter(command -> command.label().equals(share)).findFirst();
+            float side = ImGui.getFrameHeight(), buttons = 3 * (side + 6) + 4 + ui.buttonWidth(EditorIcons.PLAY, playtest) + (sharing.isEmpty() ? 0 : side + 6);
             float right = ImGui.getWindowWidth() - 12;
             // The buttons keep the right end of the first row; the groups wrap in front of them.
             ImGui.setCursorPos(right - buttons, TOOLBAR_PADDING);
@@ -219,6 +239,10 @@ public final class EditorChromeShell implements AutoCloseable {
             if (iconButton(EditorIcons.REDO, withKey(Action.REDO))) frame.dispatch().accept(Action.REDO);
             ImGui.sameLine(0, 6);
             if (iconButton(EditorIcons.SAVE, withKey(Action.SAVE))) frame.dispatch().accept(Action.SAVE);
+            if (sharing.isPresent()) {
+                ImGui.sameLine(0, 6);
+                if (iconButton(EditorIcons.SHARE, share)) sharing.get().action().run();
+            }
             ImGui.sameLine(0, 10);
             primary();
             boolean play = ui.button(EditorIcons.PLAY, playtest, 0);
@@ -487,7 +511,7 @@ public final class EditorChromeShell implements AutoCloseable {
             if (level == null) {
                 ui.dimParagraph(text("editor.desktop.no_level"));
             } else if (controller.spawnEditMode() == EditorSpawnEditMode.OBJECTS && controller.objectPaletteOrNull() != null) {
-                drawObjectLibrary(controller);
+                drawObjectLibrary(frame, controller);
             } else if (controller.spawnEditMode() == EditorSpawnEditMode.RINGS) {
                 ui.paragraph(text("editor.desktop.rings_help"));
             } else {
@@ -630,7 +654,7 @@ public final class EditorChromeShell implements AutoCloseable {
         }
     }
 
-    private void drawObjectLibrary(LevelEditorController controller) {
+    private void drawObjectLibrary(Frame frame, LevelEditorController controller) {
         EditorStockObjectPalette palette = controller.objectPalette();
         ui.title(text("editor.editor_hud.objects_2z9is"));
         ui.dimParagraph(text("editor.desktop.object_art"));
@@ -641,9 +665,12 @@ public final class EditorChromeShell implements AutoCloseable {
         String query = filter.get().trim().toLowerCase(Locale.ROOT);
         ImGui.spacing();
         ImGui.beginChild("##objects", 0, 0, false);
+        sprites.draw(frame.studio(), controller, query);
         boolean revealSelection = !palette.selectedLabel().equals(revealedObjectSelection);
         int shown = 0;
         for (var entry : palette.entries()) {
+            // Custom sprites have their own pictures above.
+            if (SpriteLibrary.KEY.equals(entry.objectKey())) continue;
             boolean available = objectArt.available(entry);
             if (!showInternalObjects && (!controller.isPlaceableObject(entry) || entry.objectKey() == null && !available)) continue;
             if (!query.isEmpty() && !entry.label().toLowerCase(Locale.ROOT).contains(query)
@@ -1035,9 +1062,11 @@ public final class EditorChromeShell implements AutoCloseable {
         EditorStockObjectPalette palette = controller.objectPalette();
         if (palette != null) {
             heading(text("editor.desktop.object_brush"));
-            ui.title(CanvasText.brushName(controller));
+            var sprite = SpriteLibrary.KEY.equals(palette.selectedObjectKey()) ? SpriteLibrary.find(frame.studio(), palette.creationId()) : null;
+            if (sprite != null) sprites.card(frame.studio(), sprite);
+            else ui.title(CanvasText.brushName(controller));
             if (ImGui.beginTable("##brush", 2)) {
-                row(text("editor.editor_hud.subtype_1voaw62"), String.format("$%02X", palette.selectedSubtype()));
+                if (sprite == null) row(text("editor.editor_hud.subtype_1voaw62"), String.format("$%02X", palette.selectedSubtype()));
                 row(text("editor.desktop.flags"), "F" + palette.renderFlags());
                 row(text("editor.desktop.respawn_tracked"), palette.respawnTracked() ? text("editor.sprite_studio.value.yes") : text("editor.sprite_studio.value.no"));
                 ImGui.endTable();
@@ -1048,13 +1077,18 @@ public final class EditorChromeShell implements AutoCloseable {
         if (spawn == null) {
             ui.dimParagraph(text("editor.desktop.select_object"));
         } else {
+            var sprite = spawn.authoredProperties() instanceof AuthoredObjectProperties.Creation made ? SpriteLibrary.find(frame.studio(), made.creationId()) : null;
+            if (sprite != null) {
+                sprites.card(frame.studio(), sprite);
+                sprites.openButton(frame.studio(), sprite);
+            }
             if (ImGui.beginTable("##spawn", 2)) {
-                row(text("editor.editor_hud_painter.object_12ydt9b"), spawn.objectKey() != null ? spawn.objectKey() : String.format("$%02X", spawn.objectId()));
+                if (sprite == null) row(text("editor.editor_hud_painter.object_12ydt9b"), spawn.objectKey() != null ? spawn.objectKey() : String.format("$%02X", spawn.objectId()));
                 row(text("editor.stageplay_menu_presentation.position_dfplqh"), spawn.x() + ", " + spawn.y());
                 ImGui.endTable();
             }
             if (!controller.selectedGizmoFields().isEmpty()) gizmoInspector(controller, spawn);
-            else for (var field : controller.selectedObjectProperties().editableFields()) {
+            else if (sprite == null) for (var field : controller.selectedObjectProperties().editableFields()) {
                 String name = ObjectPropertyText.label(controller.selectedObjectProperties(), field);
                 int current = field.decode(spawn.subtype());
                 ImGui.pushID(field.id());
@@ -1255,5 +1289,6 @@ public final class EditorChromeShell implements AutoCloseable {
         atlas.close();
         ghostAtlas.close();
         objectArt.close();
+        sprites.close();
     }
 }

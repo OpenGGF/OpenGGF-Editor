@@ -12,6 +12,8 @@ import com.openggf.editor.project.EditorProjectMetadata;
 import com.openggf.editor.sprite.SpriteStudioSession;
 import com.openggf.editor.sprite.SpriteStudioWorkspace;
 import com.openggf.game.GameId;
+import com.openggf.game.common.CommonObjectPlacementEncoding;
+import com.openggf.game.sonic2.objects.Sonic2ObjectRegistry;
 import com.openggf.level.AbstractLevel;
 import com.openggf.level.Block;
 import com.openggf.level.Chunk;
@@ -35,6 +37,7 @@ final class StudioBench implements AutoCloseable {
     EditorProjectDocument document;
     String brush;
     boolean askedForProject;
+    final LevelEditorController controller = new LevelEditorController();
     final SpriteStudioWorkspace workspace;
     final ImGuiEditorChrome chrome = new ImGuiEditorChrome();
     final InputHandler input = new InputHandler(InputBindingFactory.standaloneSupplier(), List::of);
@@ -50,18 +53,21 @@ final class StudioBench implements AutoCloseable {
         workspace = new SpriteStudioWorkspace(new SpriteStudioWorkspace.Host() {
             public EditorProjectDocument document() { return document; }
             public void finishPendingEdits() { }
-            public void selectBrush(String creationId) { brush = creationId; }
+            public void selectBrush(String creationId) {
+                brush = creationId;
+                if (controller.currentLevel() != null) controller.selectCreationBrush(creationId);
+            }
             public void status(String message) { }
             public void makeProject() { askedForProject = true; }
         });
         chrome.init(new EditorWindowChrome.Host() {
-            public LevelEditorController controller() { return null; }
+            public LevelEditorController controller() { return controller; }
             public void dispatch(EditorInputHandler.Action action) { }
             public List<EditorCommandPalette.HostCommand> commands() { return List.of(); }
             public SpriteStudioWorkspace spriteStudio() { return workspace; }
         }, density);
         chrome.setActive(true);
-        chrome.spriteStudio().kit.seen = new HashMap<>();
+        chrome.spriteStudio().kit.seen = chrome.levelEditor().sprites().kit().seen = new HashMap<>();
         workspace.activate();
         frames(4);
     }
@@ -93,14 +99,22 @@ final class StudioBench implements AutoCloseable {
         @Override public int getBlockPixelSize() { return 128; }
     }
 
+    /** Shows the project's level behind the studio, with the objects of Sonic 2 and no pictures of them. */
+    void editLevel() {
+        controller.attachLevel(document.level());
+        controller.configureSpawnEditing(new Sonic2ObjectRegistry(), new CommonObjectPlacementEncoding());
+    }
+
+    private boolean drawn() { return workspace.active() || controller.currentLevel() != null; }
+
     SpriteStudioSession session() { return workspace.session(); }
 
     /** One displayed frame and the editor tick after it. */
     void frame() {
         surface.clear(0x0E1014);
-        if (workspace.active()) chrome.render(width, height, width * density, height * density);
+        if (drawn()) chrome.render(width, height, width * density, height * density);
         input.refreshLogicalSnapshot();
-        if (workspace.active()) chrome.update(input);
+        if (drawn()) chrome.update(input);
         input.update();
     }
 

@@ -12,6 +12,8 @@ import com.openggf.editor.EditorCommand;
 import com.openggf.editor.project.EditorProjectDocument;
 import com.openggf.editor.project.EditorProjectMetadata;
 import com.openggf.editor.project.EditorProjectWorkspace;
+import com.openggf.editor.sprite.SpriteStudioStarters;
+import com.openggf.editor.sprite.SpriteStudioWorkspace;
 import com.openggf.editor.persistence.FullLevelExporter;
 import com.openggf.editor.render.EditorOverlayRenderer;
 import com.openggf.game.GameId;
@@ -139,6 +141,14 @@ class TestAuthoringChromePictures {
             editor.getCamera().setX((short) Math.max(0, sourceX * blockSize - 16));
             editor.getCamera().setY((short) Math.max(0, sourceY * blockSize - 16));
 
+            var studio = new SpriteStudioWorkspace(new SpriteStudioWorkspace.Host() {
+                @Override public EditorProjectDocument document() { return document; }
+                @Override public void finishPendingEdits() { controller.finishPendingEdits(); }
+                @Override public void selectBrush(String creationId) { controller.selectCreationBrush(creationId); }
+                @Override public void status(String message) { controller.setStatus(message); }
+                @Override public com.openggf.level.Palette levelPalette(int line) { return level.getPalette(line); }
+            });
+            EditorCommandPalette.forController(controller).setHostCommands(workspace::fileCommands);
             try (var chrome = new ImGuiEditorChrome()) {
                 chrome.init(new EditorWindowChrome.Host() {
                     @Override public LevelEditorController controller() { return controller; }
@@ -146,6 +156,7 @@ class TestAuthoringChromePictures {
                         fail("The capture did not request a keyboard action: " + action);
                     }
                     @Override public List<EditorCommandPalette.HostCommand> commands() { return List.of(); }
+                    @Override public SpriteStudioWorkspace spriteStudio() { return studio; }
                 }, 1);
                 assertTrue(chrome.setActive(true));
                 for (int frame = 0; frame < 4; frame++) render(chrome, controller);
@@ -194,6 +205,23 @@ class TestAuthoringChromePictures {
                 for (int frame = 0; frame < 4; frame++) render(chrome, controller);
                 assertEquals("openggf:camera-zone", controller.selectedObjectSpawn().objectKey());
                 capture("camera-gizmo");
+
+                for (var starter : SpriteStudioStarters.library().creations()) SpriteStudioStarters.create(studio.session(), starter);
+                controller.setWorldCursor(new EditorCursorState(monitor.x() + 40, monitor.y() - 40));
+                controller.selectCreationBrush("snail");
+                controller.placeObjectSpawnAtCursor();
+                controller.setWorldCursor(new EditorCursorState(monitor.x() + 90, monitor.y() - 40));
+                for (String tag : java.util.Arrays.asList("en", "de", "ar")) {
+                    com.openggf.i18n.DraftLanguage.select(tag);
+                    for (int frame = 0; frame < 4; frame++) render(chrome, controller);
+                    capture("sprite-library-" + tag);
+                }
+                com.openggf.i18n.DraftLanguage.select("de");
+                for (int frame = 0; frame < 2; frame++) render(chrome, controller);
+                click(chrome, controller, 28, 13);
+                for (int frame = 0; frame < 4; frame++) render(chrome, controller);
+                capture("file-menu-de");
+                com.openggf.i18n.DraftLanguage.restore();
                 assertEquals(GL_NO_ERROR, glGetError());
             }
         }
@@ -218,6 +246,15 @@ class TestAuthoringChromePictures {
                 assertEquals(open ? 1 : 0, ImGui.getStateStorage().getInt(id));
             } finally { ImGui.end(); }
         } finally { host.endFrameAndRender(); }
+    }
+
+    private static void click(ImGuiEditorChrome chrome, LevelEditorController controller, float x, float y) {
+        chrome.mouseMove(x, y);
+        render(chrome, controller);
+        for (int action : new int[] {org.lwjgl.glfw.GLFW.GLFW_PRESS, org.lwjgl.glfw.GLFW.GLFW_RELEASE}) {
+            chrome.mouseButton(org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_LEFT, action);
+            render(chrome, controller);
+        }
     }
 
     private static void render(ImGuiEditorChrome chrome, LevelEditorController controller) {

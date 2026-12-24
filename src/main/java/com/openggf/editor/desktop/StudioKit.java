@@ -6,9 +6,11 @@ import com.openggf.editor.hud.SpriteStudioPictures;
 import com.openggf.editor.hud.SpriteStudioPictures.Icon;
 import com.openggf.editor.hud.SpriteStudioPictures.Strip;
 import com.openggf.editor.hud.SpriteStudioScene;
+import com.openggf.editor.sprite.SpriteStudioAnimations;
 import com.openggf.editor.sprite.SpriteStudioBehaviours.Choice;
 import com.openggf.editor.sprite.SpriteStudioStarters;
 import com.openggf.level.objects.creation.CreationDefinition;
+import com.openggf.level.objects.creation.CreationDefinition.Role;
 import imgui.ImDrawList;
 import imgui.ImGui;
 import imgui.flag.ImGuiCol;
@@ -73,6 +75,34 @@ final class StudioKit implements AutoCloseable {
         float shrink = Math.min(1, size / painter.unit());
         var area = painter.area();
         painter.sprite(strip, frame, (area.w() - strip.width() * shrink) / 2, (area.h() - strip.height() * shrink) / 2, shrink, false, alpha);
+    }
+
+    /** A sprite in its walk, or what it does at rest, playing. */
+    void moving(CreationDefinition sprite, Strip strip, float x, float y, float w, float h) {
+        var role = SpriteStudioAnimations.own(sprite, Role.MOVE) != null ? Role.MOVE : Role.IDLE;
+        thumbnail(ImGui.getWindowDrawList(), strip, SpriteStudioAnimations.frameAt(sprite.animation(role), tick), x, y, w, h, 3, 1);
+    }
+
+    /** Room for the names under tiles this wide: a second line when one of them needs it. */
+    float names(java.util.List<CreationDefinition> sprites, float w) {
+        int lines = 1;
+        for (var sprite : sprites) lines = Math.max(lines, Math.min(2, ui().wrap(sprite.name(), w - 8).size()));
+        return lines * ui().linePitch() + 5;
+    }
+
+    /** Draws a sprite and its name into the control just added. */
+    void tile(CreationDefinition sprite, Strip strip, float w, float h, float words, boolean chosen) {
+        Ui ui = ui();
+        float x = ImGui.getItemRectMinX(), y = ImGui.getItemRectMinY();
+        var list = ImGui.getWindowDrawList();
+        plate(list, x, y, w, h, chosen, ImGui.isItemHovered());
+        list.addRectFilled(x + 4, y + 4, x + w - 4, y + h - words, TILE, 3);
+        moving(sprite, strip, x + 7, y + 7, w - 14, h - words - 10);
+        var rows = ui.wrap(sprite.name(), w - 8);
+        int shown = Math.min(rows.size(), (int) (words / ui.linePitch())), color = chosen ? TEXT : EditorChromeTheme.TEXT_DIM;
+        float line = y + h - words + (words - shown * ui.linePitch() + 4) / 2;
+        for (int i = 0; i < shown; i++) ui.centred(list, x + w / 2, line + i * ui.linePitch(), w - 8, color,
+                i == shown - 1 && rows.size() > shown ? rows.get(i) + "…" : rows.get(i));
     }
 
     /** The open frame with the stroke in progress. */

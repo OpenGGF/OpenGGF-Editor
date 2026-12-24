@@ -354,10 +354,7 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
                 float room = ImGui.getContentRegionAvailX(), gap = 8;
                 int columns = Math.max(1, (int) ((room + gap) / 90)), at = 0;
                 float w = (room - (columns - 1) * gap) / columns;
-                // Names get a second line when one of them needs it.
-                int lines = 1;
-                for (var creation : session.shown().creations()) lines = Math.max(lines, Math.min(2, ui.wrap(creation.name(), w - 8).size()));
-                float words = lines * ui.linePitch() + 5, h = Math.min(w, 110) + words;
+                float words = kit.names(session.shown().creations(), w), h = Math.min(w, 110) + words;
                 ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, gap, gap);
                 for (var creation : session.shown().creations()) {
                     if (at++ % columns != 0) ImGui.sameLine();
@@ -378,19 +375,7 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
             kit.queue.accept(() -> session.open(id));
         kit.mark("sprite-" + id);
         if (open && !id.equals(shownSprite)) { ImGui.setScrollHereY(); shownSprite = id; }
-        float x = ImGui.getItemRectMinX(), y = ImGui.getItemRectMinY();
-        if (ImGui.isItemVisible()) {
-            var list = ImGui.getWindowDrawList();
-            StudioKit.plate(list, x, y, w, h, open, ImGui.isItemHovered());
-            list.addRectFilled(x + 4, y + 4, x + w - 4, y + h - words, StudioKit.TILE, 3);
-            var role = SpriteStudioAnimations.own(creation, Role.MOVE) != null ? Role.MOVE : Role.IDLE;
-            kit.thumbnail(list, strip(creation), SpriteStudioAnimations.frameAt(creation.animation(role), kit.tick), x + 7, y + 7, w - 14, h - words - 10, 3, 1);
-            var rows = ui.wrap(creation.name(), w - 8);
-            int shown = Math.min(rows.size(), (int) (words / ui.linePitch())), color = open ? StudioKit.TEXT : EditorChromeTheme.TEXT_DIM;
-            float line = y + h - words + (words - shown * ui.linePitch() + 4) / 2;
-            for (int i = 0; i < shown; i++) ui.centred(list, x + w / 2, line + i * ui.linePitch(), w - 8, color,
-                    i == shown - 1 && rows.size() > shown ? rows.get(i) + "…" : rows.get(i));
-        }
+        if (ImGui.isItemVisible()) kit.tile(creation, strip(creation), w, h, words, open);
         if (!ImGui.isPopupOpen("##about")) ui.tooltip(creation.name() + "\n" + SpriteStudioText.behaviour(SpriteStudioBehaviours.of(creation.behaviour())) + "\n"
                 + text("editor.sprite_studio.facts", Map.of("width", String.valueOf(creation.width()), "height", String.valueOf(creation.height()), "count", creation.frames().size())));
         if (ImGui.isItemClicked(1)) {
