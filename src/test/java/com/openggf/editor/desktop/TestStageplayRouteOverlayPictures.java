@@ -92,7 +92,7 @@ class TestStageplayRouteOverlayPictures {
                     draw(chrome,session,workspace);
                     glViewport(0,0,WIDTH,HEIGHT);
                     int menuWidth=Math.round(WIDTH*224f/HEIGHT);
-                    if(!chrome.handlesMenu(workspace.menu())) modal.render(workspace.menu(),new org.joml.Matrix4f().ortho2D(0,menuWidth,0,224).get(new float[16]),menuWidth);
+                    if(!chrome.handlesMenu(workspace.menu())) modal.render(workspace.menu(),PictureProjection.menu(menuWidth),menuWidth);
                     video.frame(i==0?output.resolve("desktop-motion-settings.png"):null);
                 }
                 workspace.menu().submit();assertNull(workspace.menu().error());
@@ -147,7 +147,7 @@ class TestStageplayRouteOverlayPictures {
                 Files.writeString(output.resolve("desktop-failed-result.json"),StageplayRouteProtocol.encodeResult(failed));
                 workspace.invoke(StageplayWorkspace.Action.ROUTE_HELPER);
                 draw(chrome,session,workspace);glViewport(0,0,WIDTH,HEIGHT);
-                if(!chrome.handlesMenu(workspace.menu())) modal.render(workspace.menu(),new org.joml.Matrix4f().ortho2D(0,WIDTH*224f/HEIGHT,0,224).get(new float[16]),Math.round(WIDTH*224f/HEIGHT));
+                if(!chrome.handlesMenu(workspace.menu())) modal.render(workspace.menu(),PictureProjection.menu(WIDTH*224f/HEIGHT),Math.round(WIDTH*224f/HEIGHT));
                 video.frame(output.resolve("desktop-route-failed-menu.png"));
                 workspace.menu().close();
                 for(int i=0;i<60;i++){draw(chrome,session,workspace);video.frame(i==0?output.resolve("desktop-failed.png"):null);}

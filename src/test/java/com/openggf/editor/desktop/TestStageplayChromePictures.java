@@ -303,7 +303,7 @@ class TestStageplayChromePictures {
                 assertFalse(chrome.handlesMenu(workspace.menu()),"F1 uses the shared compact details renderer");
                 renderMenu(chrome,workspace,1600,900);
                 int detailsWidth=Math.round(1600*224f/900);
-                menuRenderer.render(workspace.menu(),new org.joml.Matrix4f().ortho2D(0,detailsWidth,0,224).get(new float[16]),detailsWidth);
+                menuRenderer.render(workspace.menu(),PictureProjection.menu(detailsWidth),detailsWidth);
                 capture("dayoff-audio-details",1600,900);
                 workspace.menu().close();
                 workspace.invoke(StageplayWorkspace.Action.DIALOGUE);
@@ -473,7 +473,7 @@ class TestStageplayChromePictures {
                 chrome.render(width,height,width,height);
                 if(!chrome.handlesMenu(workspace.menu())) {
                     int w=Math.round(width*224f/height);glViewport(0,0,width,height);
-                    renderer.render(workspace.menu(),new org.joml.Matrix4f().ortho2D(0,w,0,224).get(new float[16]),w);
+                    renderer.render(workspace.menu(),PictureProjection.menu(w),w);
                 }
             }
         }

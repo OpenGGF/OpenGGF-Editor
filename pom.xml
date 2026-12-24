@@ -24,7 +24,7 @@
         <!-- The engine release line this editor builds against. OpenGGF is not published to a
              remote repository yet: scripts/install-engine.sh installs a checkout into this
              project's private local repository (.mvn/maven.config), never into ~/.m2. -->
-        <openggf.version>0.7.prerelease</openggf.version>
+        <openggf.version>0.9.prerelease</openggf.version>
         <imgui.version>1.92.7.1</imgui.version>
         <native.access.argLine>--enable-native-access=ALL-UNNAMED</native.access.argLine>
         <!-- Extra JVM options for the launcher; macOS needs the GLFW main thread. -->
