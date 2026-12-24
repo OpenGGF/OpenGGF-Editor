@@ -379,6 +379,8 @@ class TestStageplayChromePictures {
         assertEquals("surfaceless-egl",System.getProperty("openggf.headless.gl"));
         Path rom=Path.of(System.getProperty("sonic2.rom.path"));
         Path nativeRom=Path.of(System.getProperty("s3k.rom.path"));
+        assumeTrue(System.getProperty("openggf.stageplay.liveScene")!=null,
+                "Name a prepared air-traffic scene with -Dopenggf.stageplay.liveScene");
         Path source=Path.of(System.getProperty("openggf.stageplay.liveScene"));
         assertTrue(rom.isAbsolute() && Files.isRegularFile(rom));
         assertTrue(nativeRom.isAbsolute() && Files.isRegularFile(nativeRom));
