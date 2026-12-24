@@ -52,6 +52,9 @@ final class EditorTileAtlas implements AutoCloseable {
         rebuild(current, paletteLineForPatterns);
     }
 
+    /** Changes whenever the level's tiles, blocks or colours do. */
+    long version() { return fingerprint; }
+
     int count(Kind kind) { return sheet(kind).count; }
 
     /** Pixel size of one cell in its sheet (blocks may be downsampled). */

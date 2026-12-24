@@ -6,6 +6,8 @@ import com.openggf.editor.EditorWindowChrome;
 import com.openggf.editor.stageplay.StageplayWorkspace;
 import com.openggf.editor.stageplay.StageplayWorkspace.Action;
 import com.openggf.i18n.UiMessages;
+import com.openggf.platform.HostWindow;
+import com.openggf.platform.PlatformRuntime;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayDeque;
@@ -29,6 +31,10 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
     private boolean menuController;
     private Host engine;
     private boolean active;
+    private double mouseX = -1, mouseY = -1;
+    /** The least room in which the panels stand comfortably beside the level. */
+    private static final int WIDE = 1280, HIGH = 720;
+    private boolean madeRoom;
     private boolean viewportOverridden;
     private EditorChromeShell.Area canvas;
     private final int[] game = new int[5];
@@ -47,7 +53,10 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
 
     @Override
     public boolean setActive(boolean editorFrame) {
+        boolean before = active;
         active = editorFrame && host.isInitialized();
+        if (before && !active) host.letGo();
+        else if (active && !before) { host.onMouseMove(mouseX, mouseY); makeRoom(PlatformRuntime.window()); }
         if (!active && shell != null) shell.closeCommandPalette();
         if (!active && stageplayShell != null) stageplayShell.closeCommandPalette();
         return active;
@@ -161,9 +170,22 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
                 : shell != null && shell.isCommandPaletteOpen();
     }
 
+    /** The game's window starts small. It grows once, when the editor first opens; after that its size is the creator's. */
+    void makeRoom(HostWindow window) {
+        if (madeRoom || window == null || !window.windowed() || window.maximized()) return;
+        madeRoom = true;
+        var size = window.size();
+        var most = window.availableClientSize();
+        int width = Math.max(size.width(), most.width() > 0 ? Math.min(WIDE, most.width()) : WIDE);
+        int height = Math.max(size.height(), most.height() > 0 ? Math.min(HIGH, most.height()) : HIGH);
+        if (width != size.width() || height != size.height()) window.resize(width, height);
+    }
+
     @Override
     public boolean mouseMove(double x, double y) {
-        host.onMouseMove(x, y);
+        mouseX = x;
+        mouseY = y;
+        if (active) host.onMouseMove(x, y);
         return true;
     }
 
@@ -189,6 +211,8 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
         if (!active) return true;
         host.onKey(key, action, mods);
         if (studioActive()) return action == GLFW.GLFW_RELEASE || spriteStudio.takesKeys();
+        // Esc closes an open menu or list first, and only that.
+        if (key == GLFW.GLFW_KEY_ESCAPE && action == GLFW.GLFW_PRESS && host.isInitialized() && host.ui().dismissPopup()) return false;
         StageplayWorkspace workspace = engine == null ? null : engine.stageplay();
         if(workspace!=null&&workspace.pickingPosition())return action==GLFW.GLFW_RELEASE
                 ||key==GLFW.GLFW_KEY_LEFT||key==GLFW.GLFW_KEY_RIGHT||key==GLFW.GLFW_KEY_UP||key==GLFW.GLFW_KEY_DOWN
@@ -271,6 +295,9 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
         host.onChar(codepoint);
         return !host.wantsTextInput();
     }
+
+    @Override
+    public boolean showStamps() { return shell != null && !stageplayActive() && !studioActive() && shell.showStamps(); }
 
     @Override
     public void finishPendingEdits() { if (spriteStudio != null) spriteStudio.finishPendingEdits(); }

@@ -6,6 +6,7 @@ import com.openggf.editor.sprite.SpriteStudioStarters;
 import com.openggf.i18n.UiMessages;
 import com.openggf.level.objects.authored.AuthoredObjectProperties;
 import com.openggf.level.objects.creation.CreationDefinition;
+import com.openggf.platform.HostWindow;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -71,6 +72,23 @@ class TestSpriteLibrary {
         assertEquals(snail, bench.session().creation().id());
     }
 
+    /** The key that starts a playtest goes down in the editor and comes up in the game. */
+    @Test void nothingStaysHeldWhileTheGameHasTheWindow() {
+        bench.press(GLFW_KEY_TAB, GLFW_MOD_SHIFT, GLFW_PRESS);
+        bench.mouse(GLFW_MOUSE_BUTTON_LEFT, true);
+        assertTrue(imgui.ImGui.isKeyDown(imgui.flag.ImGuiKey.Tab) && imgui.ImGui.getIO().getKeyShift() && imgui.ImGui.isMouseDown(0));
+        bench.chrome.setActive(false);
+        bench.press(GLFW_KEY_TAB, GLFW_MOD_SHIFT, GLFW_RELEASE);
+        bench.chrome.mouseButton(GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE);
+        bench.chrome.mouseMove(321, 123);
+        bench.chrome.setActive(true);
+        bench.frames(2);
+        assertFalse(imgui.ImGui.isKeyDown(imgui.flag.ImGuiKey.Tab));
+        assertFalse(imgui.ImGui.getIO().getKeyShift());
+        assertFalse(imgui.ImGui.isMouseDown(0));
+        assertEquals(321, imgui.ImGui.getMousePosX(), "the pointer is where it went in the meantime");
+    }
+
     @Test void theStudioIsOneButtonAway() {
         bench.click("studio");
         assertTrue(bench.workspace.active());
@@ -81,6 +99,39 @@ class TestSpriteLibrary {
         bench.frames(3);
         assertNotNull(bench.spot("studio"));
         assertThrows(AssertionError.class, () -> bench.spot("library-" + snail));
+    }
+
+    @Test void escClosesAnOpenMenuAndNothingElse() {
+        bench.point(24, 12);
+        bench.mouse(GLFW_MOUSE_BUTTON_LEFT, true);
+        bench.mouse(GLFW_MOUSE_BUTTON_LEFT, false);
+        assertFalse(bench.chrome.key(GLFW_KEY_ESCAPE, GLFW_PRESS, 0), "An open menu keeps the key to itself");
+        bench.chrome.key(GLFW_KEY_ESCAPE, GLFW_RELEASE, 0);
+        bench.frames(2);
+        assertTrue(bench.chrome.key(GLFW_KEY_ESCAPE, GLFW_PRESS, 0), "The menu has closed, so the key is the level editor's");
+        bench.chrome.key(GLFW_KEY_ESCAPE, GLFW_RELEASE, 0);
+    }
+
+    @Test void aSmallWindowGrowsOnceAndIsTheCreatorsAfterThat() {
+        var asked = new java.util.ArrayList<String>();
+        int[] size = {640, 448, 1100, 900};
+        var window = new HostWindow() {
+            public Size size() { return new Size(size[0], size[1]); }
+            public Size framebufferSize() { return size(); }
+            public Size availableSize() { return new Size(size[2], size[3]); }
+            public boolean windowed() { return true; }
+            public boolean maximized() { return false; }
+            public void resize(int width, int height) { asked.add(width + "x" + height); }
+            public void pollEvents() { }
+            public void swapBuffers() { }
+            public boolean shouldClose() { return false; }
+            public void requestExit() { }
+            public void close() { }
+        };
+        bench.chrome.makeRoom(window);
+        assertEquals(List.of("1100x720"), asked, "No larger than the screen has room for");
+        bench.chrome.makeRoom(window);
+        assertEquals(1, asked.size());
     }
 
     @Test void theMenuOffersNoWorkspaceItCannotShow() {

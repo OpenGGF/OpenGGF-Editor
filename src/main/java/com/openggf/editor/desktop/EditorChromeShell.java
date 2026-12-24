@@ -10,6 +10,8 @@ import com.openggf.editor.EditorInputHandler.Action;
 import com.openggf.editor.EditorSpawnEditMode;
 import com.openggf.editor.EditorStockObjectPalette;
 import com.openggf.editor.LevelEditorController;
+import com.openggf.editor.hud.SpriteStudioPictures.Icon;
+import com.openggf.editor.hud.EditorHudLayout.Rect;
 import com.openggf.editor.sprite.SpriteStudioWorkspace;
 import com.openggf.level.Block;
 import com.openggf.level.Chunk;
@@ -74,6 +76,10 @@ public final class EditorChromeShell implements AutoCloseable {
     private final EditorTileAtlas ghostAtlas = new EditorTileAtlas();
     private final com.openggf.editor.render.EditorObjectPreviewCache objectArt = new com.openggf.editor.render.EditorObjectPreviewCache();
     private final SpriteLibrary sprites;
+    private final StampLibrary stamps;
+    /** The library lists stamps instead of blocks or objects, until the creator goes on with something else. */
+    private boolean showStamps;
+    private EditorSpawnEditMode stampsOver;
     private boolean showInternalObjects;
     private String revealedObjectSelection;
     private float libraryRight, inspectorLeft;
@@ -85,9 +91,13 @@ public final class EditorChromeShell implements AutoCloseable {
     public void setEditDispatcher(java.util.function.Consumer<Runnable> dispatcher) {
         edits = java.util.Objects.requireNonNull(dispatcher);
         sprites.edits(dispatcher);
+        stamps.edits(dispatcher);
     }
 
     SpriteLibrary sprites() { return sprites; }
+
+    /** Turns the library to the stamps. */
+    boolean showStamps() { showStamps = true; stampsOver = null; filter.set(""); return true; }
     private float toolbarRight;
     private boolean toolbarStart;
     private boolean layoutBuilt;
@@ -100,6 +110,7 @@ public final class EditorChromeShell implements AutoCloseable {
     public EditorChromeShell(EditorChromeHost host) {
         this.host = host;
         sprites = new SpriteLibrary(host);
+        stamps = new StampLibrary(sprites.kit());
     }
 
     public Area draw(Frame frame) {
@@ -110,6 +121,7 @@ public final class EditorChromeShell implements AutoCloseable {
         if (patternRaw != null) patternPaletteLine = (patternRaw >> 13) & 3;
         atlas.refresh(level, patternPaletteLine);
         objectArt.refresh(level, controller.objectPaletteOrNull());
+        stamps.refresh(level, atlas.version());
 
         ImGui.pushFont(host.bodyFont(), EditorChromeHost.BODY_SIZE);
         try {
@@ -156,6 +168,9 @@ public final class EditorChromeShell implements AutoCloseable {
                 action(frame, EditorIcons.PIPETTE, Action.PERFORM_EYEDROP, true);
                 action(frame, EditorIcons.ERASER, Action.ERASE_SELECTION, true);
                 ImGui.separator();
+                action(frame, EditorIcons.COPY, Action.SAVE_STAMP, true);
+                action(frame, EditorIcons.CLIPBOARD, Action.PLACE_STAMP, true);
+                ImGui.separator();
                 if (ui.menuItem(EditorIcons.SEARCH, text("editor.menu.main.all_commands"), "F1")) openCommandPalette();
                 ImGui.endMenu();
             }
@@ -180,6 +195,12 @@ public final class EditorChromeShell implements AutoCloseable {
             if (ui.beginMenu(text("editor.editor_hud.playtest_w5m8km"))) {
                 for (var command : frame.playtests())
                     if (ui.menuItem(EditorIcons.PLAY, command.label(), command.shortcut())) command.action().run();
+                if (controller.projects() != null) {
+                    var trail = controller.projects().playtestTrail();
+                    ImGui.separator();
+                    if (ui.menuItem(text(trail.isVisible() ? "editor.welcome.trail.toggle_on" : "editor.welcome.trail.toggle_off"), "")) trail.toggleVisible();
+                    if (ui.menuItem("", text("editor.welcome.trail.clear"), "", false, !trail.isEmpty())) trail.clear();
+                }
                 ImGui.endMenu();
             }
             String state = controller.isModified() ? text("menu.mods.merge.unsaved_changes") : text("editor.editor_hud_painter.saved_1bfcyv");
@@ -424,6 +445,39 @@ public final class EditorChromeShell implements AutoCloseable {
                 + text("editor.desktop.zoom_hint", Map.of("zoom", String.valueOf(controller.canvasView().zoom()))));
         drawPlacementScene(frame, draw);
         drawRegionGhost(frame, draw);
+        drawTrail(frame, draw);
+    }
+
+    /** The way the last playtest went, and the beacon on a place the level check jumped to; both as the engine's editor draws them. */
+    private void drawTrail(Frame frame, ImDrawList draw) {
+        var controller = frame.controller();
+        var editor = com.openggf.game.session.SessionManager.getCurrentEditorMode();
+        if (editor == null || controller.projects() == null) return;
+        float unit = frame.gameWidth() / (float) editor.getCamera().getWidth() * controller.canvasView().zoom();
+        int cameraX = Short.toUnsignedInt(editor.getCamera().getXCopy()), cameraY = editor.getCamera().getYCopy();
+        var game = new Rect(frame.gameX(), frame.gameY(), frame.gameWidth(), frame.gameHeight());
+        var port = new CanvasPort(draw);
+        com.openggf.editor.welcome.EditorWelcomeOverlayPainter.drawPlaytestTrail(port, game, controller.projects().playtestTrail(), unit, cameraX, cameraY);
+        if (!controller.hasFlashSpot()) return;
+        com.openggf.editor.welcome.EditorWelcomeOverlayPainter.drawFlashSpot(port, game, controller.flashSpotX(), controller.flashSpotY(),
+                controller.flashSpotFrames(), unit, cameraX, cameraY);
+        controller.tickFlashSpot();
+    }
+
+    /** The engine's painting surface for what it draws over a level, on ImGui's. */
+    private record CanvasPort(ImDrawList draw) implements com.openggf.editor.welcome.EditorWelcomeOverlayPainter.CanvasPort {
+        public void rect(float x, float y, float w, float h, int rgb, float alpha) { draw.addRectFilled(x, y, x + w, y + h, EditorChromeTheme.rgba(rgb, alpha)); }
+        public void frame(float x, float y, float w, float h, float thickness, int rgb, float alpha) {
+            draw.addRect(x, y, x + w, y + h, EditorChromeTheme.rgba(rgb, alpha), 0, 0, thickness);
+        }
+        public void panel(float x, float y, float w, float h, int body, float alpha) { draw.addRectFilled(x, y, x + w, y + h, EditorChromeTheme.rgba(body, alpha), 6); }
+        public void pill(float x, float y, float w, float h, int rgb, float alpha) { draw.addRectFilled(x, y, x + w, y + h, EditorChromeTheme.rgba(rgb, alpha), h / 2); }
+        public void line(float x1, float y1, float x2, float y2, int rgb, float width) { draw.addLine(x1, y1, x2, y2, EditorChromeTheme.rgba(rgb, 1), width); }
+        // Neither the trail nor the beacon has words.
+        public void textSmall(String text, float x, float y, int rgb, float alpha) { }
+        public void textBody(String text, float x, float y, int rgb, float alpha) { }
+        public void clip(Rect rect) { draw.pushClipRect(rect.x(), rect.y(), rect.right(), rect.bottom(), true); }
+        public void unclip() { draw.popClipRect(); }
     }
 
     private void drawPlacementScene(Frame frame, ImDrawList draw) {
@@ -510,6 +564,10 @@ public final class EditorChromeShell implements AutoCloseable {
             libraryRight = ImGui.getWindowPosX() + ImGui.getWindowWidth();
             if (level == null) {
                 ui.dimParagraph(text("editor.desktop.no_level"));
+            } else if (libraryPages(controller)) {
+                ImGui.setNextItemWidth(-1);
+                ui.search("##stampFilter", filter, text("editor.canvas.library.find_by_name"), 0);
+                stamps.draw(controller, objectArt, filter.get().trim().toLowerCase(UiMessages.locale()), () -> frame.dispatch().accept(Action.SAVE_STAMP));
             } else if (controller.spawnEditMode() == EditorSpawnEditMode.OBJECTS && controller.objectPaletteOrNull() != null) {
                 drawObjectLibrary(frame, controller);
             } else if (controller.spawnEditMode() == EditorSpawnEditMode.RINGS) {
@@ -520,6 +578,26 @@ public final class EditorChromeShell implements AutoCloseable {
         }
         ImGui.end();
         ImGui.popStyleVar();
+    }
+
+    /** Blocks or objects, and beside them the stamps; those are placed on the level only, not into a block. Returns whether the stamps are on show. */
+    private boolean libraryPages(LevelEditorController controller) {
+        var mode = controller.spawnEditMode();
+        if (stampsOver == null) stampsOver = mode;
+        // Placing a stamp turns to its own way of working by itself; going to another one by hand leaves the stamps.
+        if (mode != stampsOver) { if (controller.placingStamp() == null) showStamps = false; stampsOver = mode; }
+        if (controller.depth() != EditorHierarchyDepth.WORLD) return false;
+        String own = switch (mode) {
+            case OBJECTS -> text("editor.editor_hud.objects_2z9is");
+            case RINGS -> text("editor.editor_hud.rings_1b0ieb");
+            default -> text("editor.editor_hud_painter.blocks_wydtpi");
+        };
+        ImGui.dummy(0, 0);
+        segment(own, !showStamps, () -> { showStamps = false; filter.set(""); });
+        segment(text("editor.canvas.library.stamps"), showStamps, () -> { showStamps = true; filter.set(""); });
+        sprites.kit().mark("stamps");
+        ImGui.spacing();
+        return showStamps;
     }
 
     private void drawTileLibrary(Frame frame, MutableLevel level) {
@@ -895,6 +973,11 @@ public final class EditorChromeShell implements AutoCloseable {
         }
         if (ui.button(EditorIcons.PIPETTE, text("editor.desktop.use_as_brush"), -1)) controller.selectBlock(under);
         ImGui.endGroup();
+        if (frame.studio() != null) {
+            if (sprites.kit().wide("ground", Icon.PENCIL, text("editor.sprite_studio.ground.title"), -1, false))
+                edits.accept(() -> frame.studio().paintGround(cursor.x(), cursor.y(), controller.activeLayer()));
+            ui.tooltip(text("editor.desktop.sprites.ground_tip"));
+        }
         helpFooter(text("editor.desktop.world_help"));
     }
 
@@ -1082,7 +1165,8 @@ public final class EditorChromeShell implements AutoCloseable {
             if (sprite != null) {
                 sprites.card(frame.studio(), sprite);
                 sprites.openButton(frame.studio(), sprite);
-            }
+            } else if (hasLook(frame.studio(), spawn) && sprites.kit().wide("look", Icon.LOOK, text("editor.desktop.sprites.change_look"), -1, false))
+                edits.accept(frame.studio()::activateLooks);
             if (ImGui.beginTable("##spawn", 2)) {
                 if (sprite == null) row(text("editor.editor_hud_painter.object_12ydt9b"), spawn.objectKey() != null ? spawn.objectKey() : String.format("$%02X", spawn.objectId()));
                 row(text("editor.stageplay_menu_presentation.position_dfplqh"), spawn.x() + ", " + spawn.y());
@@ -1128,6 +1212,15 @@ public final class EditorChromeShell implements AutoCloseable {
             if (ui.button(EditorIcons.ERASER, label(Action.DELETE_SPAWN), -1)) frame.dispatch().accept(Action.DELETE_SPAWN);
         }
         helpFooter(text("editor.desktop.object_help"));
+    }
+
+    private ObjectSpawn asked;
+    private boolean changes;
+    /** Whether the game's own object can be drawn differently; asked once for each object chosen. */
+    private boolean hasLook(SpriteStudioWorkspace studio, ObjectSpawn spawn) {
+        if (studio == null || spawn.objectKey() != null) return false;
+        if (spawn != asked) { asked = spawn; changes = studio.hasLook(spawn); }
+        return changes;
     }
 
     private void gizmoInspector(LevelEditorController controller, ObjectSpawn spawn) {
@@ -1290,6 +1383,7 @@ public final class EditorChromeShell implements AutoCloseable {
         atlas.close();
         ghostAtlas.close();
         objectArt.close();
+        stamps.close();
         sprites.close();
     }
 }
