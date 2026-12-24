@@ -17,34 +17,57 @@ engine's `EditorWindowChrome` extension point. Every edit goes through the engin
 controller, so undo, saving, validation, export and playtesting behave exactly as they do
 in OpenGGF.
 
-## What it has today
+## What you can do with it
 
-- **Library:** ROM-decoded thumbnails of blocks, chunks, patterns and objects. The object
-  list pairs real mapping frames with readable names and hides internal IDs by default;
-  **All / internal IDs** reveals the complete list. Terrain has a hex filter and size slider.
-- **Canvas:** sprite placements and translucent brush previews use the level palette,
-  native origins and flips. Compact region chips stay legible when zoomed. The picture
-  fits between docked panels, including small windows and narrow docks.
-- **Inspector:**
-  - World: the brush and the cell under the cursor.
-  - Block: an 8x8 composition grid (click to paint, right-click to pick), flips, solidity
-    and height-map index.
-  - Chunk: a 2x2 grid, palette lines and priority.
-  - Objects: stock object placement and selected-placement typed properties (spring
-    orientation/strength, monitor contents, Sonic 2 platform movement/shape/solidity).
-    Unsupported objects keep raw-byte editing. Each edit undoes independently.
-- **Toolbar:** mode, FG/BG layer, collision overlay and path, undo and redo, save,
-  playtest from the cursor, and a clickable breadcrumb.
-- **Command palette:** every editor command, plus OpenGGF's project commands (new, open,
-  import, Save As, playtest).
-- **Stageplay:** a directing workspace with a cast panel, actor/key inspector, frame
-  scrubber and a chronological key/cue list. Direct movement, fixed sprite poses,
-  animations, cameras, captions, sound, music and voice through the same authoring
-  commands used by the in-engine editor.
+- **Build levels.** Pick blocks, objects and rings from a library with pictures and place them
+  in the level. Copy, cut, paste and fill areas, paint blocks from smaller pieces, and set
+  what is solid. Every step can be undone.
+- **Draw your own sprites.** The Sprite Studio makes enemies, blocks, items and characters
+  that talk, with moving pictures and a ready behaviour, and puts them in your level.
+- **Direct scenes.** Stageplay places a cast on a level and films it: movement, poses,
+  camera, speech, captions, music and sound.
+- **Test and share.** Play from the start or from the cursor, check the level for problems, and
+  save it as one file for a friend. The project hub, templates, level check, music, sharing and
+  campaigns are in the File menu and open the engine's own pages.
+- **Work in your language.** The editor speaks the 20 languages of the engine and follows the
+  engine's language setting while it is open.
+
+Around the level are a menu bar, a toolbar, a library on the left, an inspector on the right
+and a status bar. **F1** opens a searchable list of every command.
+
+- **Library:** blocks, chunks and patterns can be found by number and shown larger or
+  smaller. The object list starts with your own sprites, followed by the game's objects
+  with their pictures. **Show inner objects** adds the ones the game uses internally.
+- **Inspector:** what is chosen and what is under the cursor. Blocks and chunks open as small
+  grids to paint in. Objects have named settings where the engine knows them, such as what a
+  monitor holds, and a plain number where it does not.
+- **Toolbar:** terrain, objects or rings; front or back layer; the collision view; undo, redo,
+  save, share and playtest.
+
+## Sprite Studio
+
+Open it from the **Workspaces** menu, from the button above the object list, or by
+double-clicking one of your sprites. It needs an open project and offers to make one.
+
+- **Start:** choose a ready-made sprite to change, or an empty one in the size you want.
+- **Draw:** pencil, eraser, fill, lines, rectangles, ellipses, selection, mirror drawing and a
+  touch area. The wheel zooms, the middle button or Space moves the picture.
+- **Colours:** fifteen to a palette and clear, set in the eight steps a Genesis has. Sprites can share
+  a palette. One click makes a row of shades between two colours.
+- **Animate:** drag frames into order or up into an animation, set how long each step
+  shows, and give a sprite separate pictures for resting, moving, acting, getting hit and
+  being beaten.
+- **Behaviour:** choose what the sprite does from cards that act it out, then set its speed, height
+  and so on.
+- **Place in level** goes back to the level with the sprite ready to place.
+
+The studio has its own undo. Its shortcuts are the engine studio's, plus **Ctrl+C/X/V** for
+the clipboard; **?** shows them all. To bring in a PNG, use **File > Sprite files**, or drop
+the file on the window.
 
 ## Level authoring controls
 
-Pick an object with right click, then edit its named fields in **Selected placement**.
+Pick an object with right click, then edit its named fields in **Selected object**.
 The inspector keeps **Raw subtype** for every object; each change is one undo step.
 
 **Shift+left drag** selects world cells. **F6** sets the first and opposite corners
@@ -56,7 +79,7 @@ ring groups. Paste rejects invalid/outside destinations before changing the leve
 
 Middle-drag pans, the mouse wheel zooms around the pointer, **Ctrl+arrows** pans,
 **Ctrl+=/-** zooms and **Ctrl+0** returns to native 1×. Navigation is independent
-of undo history and gameplay camera bounds. Zoom magnifies 1×–8×.
+of undo history and gameplay camera bounds. Zoom goes from a quarter to eight times.
 
 Open **Level palette / Genesis 9-bit** in the inspector, choose a color and set RGB
 from the eight exact native values. Character/HUD-owned cells are locked. Color
@@ -91,7 +114,7 @@ and pending authored takes. Choose a new output filename; relative assets requir
 the existing scene directory. Original screenplay formatting and shot labels are
 not reconstructed.
 
-With a level open, press **F4** or choose **File → Stageplay workspace**. New actors are
+With a level open, press **F4** or choose **Workspaces → Stageplay workspace**. New actors are
 **Live**: native character physics and floor snapping. Set the initial world centre near the floor;
 snapping uses the native feet/attachment sensors near that anchor. Move the playhead and
 choose **Move / jump / stop** or press **K**. A move specifies a destination and urgency
@@ -256,11 +279,21 @@ The **TERRAIN_ONLY** world mode uses load-state scenery without live stock objec
 zone events. **LIVE** advances the production world as described above. Editor panel
 positions and command-filter text are not saved into the scene.
 
+Stageplay playable routes expose starting action, Walk/Run travel, gentle/hard/
+overshoot endings and final facing in the shared route form. Select a motion row
+to cycle choices; spindash is offered only for a capable actor/donor. Applied and
+proposed route chrome shows the retained motion choices beside its observed line.
+Walking objects retain their visual mover and clearance fields.
+
+Route motion uses the shared engine contract: choosing Spindash selects Run;
+Spindash + Walk is rejected with an explanation. Saved unavailable starts remain
+visible for repair. Direct steering is tried before penalised run-up detours.
+
 ## Requirements
 
 - JDK 25 and Maven.
-- An OpenGGF checkout of `develop` (0.7.prerelease), which has the `EditorWindowChrome`
-  extension point. Without this editor, OpenGGF uses its own controller-first editor HUD.
+- An OpenGGF 0.9 checkout (branch `next`). Without this editor, OpenGGF uses its own
+  controller-first editor HUD.
 - Your own ROM dump. OpenGGF loads all art and data from it. It supports:
 
   | Game | CRC32 | SHA-1 |
@@ -270,13 +303,13 @@ positions and command-filter text are not saved into the scene.
   | Sonic 3 & Knuckles (locked-on) | `63522553` | `CFBF98C36C776677290A872547AC47C53D2761D6` |
 
   The ROM paths and every other setting are described in OpenGGF's
-  [configuration guide](https://github.com/OpenGGF/OpenGGF/blob/develop/CONFIGURATION.md).
+  [configuration guide](https://github.com/OpenGGF/OpenGGF/blob/next/CONFIGURATION.md).
 
 ## Build and run
 
 ```bash
 git clone https://github.com/OpenGGF/OpenGGF.git
-git -C OpenGGF checkout develop
+git -C OpenGGF checkout next
 git clone https://github.com/OpenGGF/OpenGGF-Editor.git
 cd OpenGGF-Editor
 scripts/install-engine.sh ../OpenGGF   # builds the engine into ./.m2
@@ -291,10 +324,42 @@ engine checkout.
 
 The first start creates `config.yaml` in the working directory. Set your ROM path there,
 or start from a directory where OpenGGF is already configured. At the title screen, open
-**Tools → Editor projects** to create, open or import a level. This desktop provider
+**Tools → Editor projects**. The project hub makes a level from a template, opens your
+projects and offers recovery copies. This desktop provider
 replaces the engine's built-in controller HUD. To use that HUD, run OpenGGF without
 the desktop editor on its class path.
 
+
+## How text is drawn
+
+Dear ImGui draws one glyph per character from left to right. It does not join Arabic letters,
+place Hindi vowels or order Hebrew, and the Noto Sans it is given has Latin, Greek and Cyrillic
+only. The engine already does all of that with HarfBuzz and ICU, so the editor uses both:
+
+- Words made only of Latin (including Vietnamese), Greek, Cyrillic and icons are drawn by ImGui
+  with Noto Sans.
+- All other words are shaped by the engine's `HostText`, kept as pictures in a texture and drawn
+  into the control. `Ui` has one method for each kind of control and decides for each word.
+- Rows, paragraphs, headings and tips follow the reading direction of the language. The panels
+  keep their places, as in the engine.
+
+The alternatives, with the sizes measured for them:
+
+| Way | Outcome |
+|---|---|
+| Custom glyphs in ImGui's own font texture | Rejected. That texture is locked while a frame is being drawn, and imgui-java does not say where a glyph went. |
+| The engine's pixel fonts for Chinese, Japanese and Korean | Rejected. Nothing to download, but rough and too small at window size. |
+| The computer's own fonts | Rejected. Text would look and measure differently on every computer. |
+| All of Noto Sans CJK Medium | Rejected at 18.4 MB. The engine's own JAR is 36.7 MB. |
+| Only the characters in today's translations | Rejected. 0.8 MB, but out of date with every new translation, and useless for names people type. |
+| Everyday characters of each language, plus today's translations | Chosen: 4.0 MB, 3 MB in the download. |
+
+Hebrew needed two more files of 27 KB. Arabic, Hindi, Bengali and Thai use the fonts in the
+engine's JAR. `scripts/make-cjk-font.py` makes the Chinese, Japanese and Korean font again.
+
+Words live in the engine's catalogue, most of them in `i18n/source/desktop-editor.arb`.
+`TestDesktopWording` fails when a word is written into the code, when a key is missing from the
+engine, and when a translation has a character without a font.
 
 ## Offscreen visual checks
 
@@ -310,6 +375,13 @@ JVM per ROM prevents palette-publication state from contaminating the pictures.
 Outputs are under `target/editor-polish/`; archive reviewed evidence outside the
 repositories. Without the opt-in these picture tests skip.
 
+`TestSpriteStudio` and `TestSpriteLibrary` drive the studio and the object library with a pointer
+and keys on a real project and need no ROM. `TestSpriteStudioPictures` takes a picture of every
+studio page with `-Dopenggf.editor.studioPictures=en,de,ar`, at
+`-Dopenggf.editor.studioSize=1280x720` (add `x2` for a dense screen), into
+`target/desktop-studio/`. `-Dopenggf.editor.drafts=<folder>` shows wording that is not in a
+catalogue yet, from `<folder>/<language>.json`.
+
 ## Known limits
 
 - **An internal ImGui error closes the program.** imgui-java ends the process after any
@@ -320,8 +392,12 @@ repositories. Without the opt-in these picture tests skip.
   with offscreen rendering and simulated input.
 - **No saved dock layout.** `imgui.ini` is disabled, so panels return to their default
   layout on every start.
-- **Canvas zoom starts at native 1×.** Middle-drag pans independently; wheel zoom
-  magnifies the world 1×–8×. Zooming out to show a wider world remains unavailable.
+- **Route tapes are not here yet.** The engine's own editor has a route tape timeline; the
+  Workspaces menu leaves it out until this editor can show one.
+- **The Sprite Studio needs a mouse and keyboard.** The engine's own studio also works with a
+  controller.
+- **Some words stay English.** The names of the games' own objects come from the engine, which
+  has them in English only.
 - **No native image.** The editor runs on the JVM. The engine's GraalVM build has not been
   adapted to include it.
 
@@ -339,14 +415,3 @@ GPL-3.0, the same as OpenGGF; see [LICENSE](LICENSE). Bundled third-party compon
 
 OpenGGF and this editor are independent fan projects with no affiliation with Sega. No
 game data is included.
-
-
-Stageplay playable routes expose starting action, Walk/Run travel, gentle/hard/
-overshoot endings and final facing in the shared route form. Select a motion row
-to cycle choices; spindash is offered only for a capable actor/donor. Applied and
-proposed route chrome shows the retained motion choices beside its observed line.
-Walking objects retain their visual mover and clearance fields.
-
-Route motion uses the shared engine contract: choosing Spindash selects Run;
-Spindash + Walk is rejected with an explanation. Saved unavailable starts remain
-visible for repair. Direct steering is tried before penalised run-up detours.
