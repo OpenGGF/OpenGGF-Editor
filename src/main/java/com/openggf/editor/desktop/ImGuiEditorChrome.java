@@ -24,6 +24,7 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
     private EditorChromeShell shell;
     private StageplayChromeShell stageplayShell;
     private StageplayFormView stageplayForm;
+    private SpriteStudioShell spriteStudio;
     private boolean menuController;
     private Host engine;
     private boolean active;
@@ -40,6 +41,7 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
         shell = new EditorChromeShell(host);
         stageplayShell = new StageplayChromeShell(host);
         stageplayForm = new StageplayFormView(host);
+        spriteStudio = new SpriteStudioShell(host);
     }
 
     @Override
@@ -93,7 +95,8 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
         // Playtest, save and project commands switch modes and load levels; that belongs in the
         // editor tick, not after the frame's final display pass, so drawing only queues them.
         try {
-            if (stageplayActive()) {
+            if (studioActive()) spriteStudio.draw(engine.spriteStudio(), pending::addLast);
+            else if (stageplayActive()) {
                 boolean form = handlesMenu(engine.stageplay().menu());
                 imgui.ImGui.beginDisabled(form || engine.stageplay().pickingPosition());
                 try {
@@ -121,6 +124,12 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
 
     @Override
     public boolean update(InputHandler input) {
+        if (studioActive()) {
+            while (!pending.isEmpty()) pending.removeFirst().run();
+            spriteStudio.update(input);
+            // The tick that leaves is the studio's too: its last key must not reach the level.
+            return true;
+        }
         boolean wasStageplay = stageplayActive();
         boolean nativeForm = wasStageplay && handlesMenu(engine.stageplay().menu());
         menuController = com.openggf.control.MenuInput.controller(input);
@@ -129,10 +138,14 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
         while (!pending.isEmpty()) pending.removeFirst().run();
         if (stageplayActive()) engine.stageplay().setCameraInputEnabled(!paletteOpen() && !host.wantsTextInput() && !engine.stageplay().menu().isOpen());
         // Consume the transition tick too: a click or held key cannot paint terrain on exit.
-        return wasStageplay || stageplayActive() || paletteOpen();
+        return wasStageplay || stageplayActive() || studioActive() || paletteOpen();
     }
 
     private boolean stageplayActive() { return engine != null && engine.stageplay() != null && engine.stageplay().active(); }
+
+    SpriteStudioShell spriteStudio() { return spriteStudio; }
+
+    private boolean studioActive() { return engine != null && engine.spriteStudio() != null && engine.spriteStudio().active(); }
 
     private boolean paletteOpen() {
         return stageplayActive() ? stageplayShell != null && stageplayShell.isCommandPaletteOpen()
@@ -151,14 +164,14 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
         if (!active) return true;
         host.onMouseButton(button, action);
         // Releases always reach the engine so a stroke that started in the canvas can finish.
-        return action == GLFW.GLFW_RELEASE || (!stageplayActive() && !paletteOpen() && !host.wantsMouse());
+        return action == GLFW.GLFW_RELEASE || (!stageplayActive() && !studioActive() && !paletteOpen() && !host.wantsMouse());
     }
 
     @Override
     public boolean scroll(double xOffset, double yOffset) {
         if (!active) return true;
         host.onScroll(xOffset, yOffset);
-        return !stageplayActive() && !paletteOpen() && !host.wantsMouse();
+        return !stageplayActive() && !studioActive() && !paletteOpen() && !host.wantsMouse();
     }
 
     @Override
@@ -166,6 +179,7 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
         if (action == GLFW.GLFW_PRESS) menuController = false;
         if (!active) return true;
         host.onKey(key, action, mods);
+        if (studioActive()) return action == GLFW.GLFW_RELEASE || spriteStudio.takesKeys();
         StageplayWorkspace workspace = engine == null ? null : engine.stageplay();
         if(workspace!=null&&workspace.pickingPosition())return action==GLFW.GLFW_RELEASE
                 ||key==GLFW.GLFW_KEY_LEFT||key==GLFW.GLFW_KEY_RIGHT||key==GLFW.GLFW_KEY_UP||key==GLFW.GLFW_KEY_DOWN
@@ -250,6 +264,9 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
     }
 
     @Override
+    public void finishPendingEdits() { if (spriteStudio != null) spriteStudio.finishPendingEdits(); }
+
+    @Override
     public void focus(boolean focused) {
         host.onFocus(focused);
     }
@@ -258,6 +275,7 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
     public void close() {
         pending.clear();
         if (shell != null) shell.close();
+        if (spriteStudio != null) spriteStudio.close();
         host.close();
     }
 }

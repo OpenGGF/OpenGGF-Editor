@@ -148,6 +148,28 @@ final class Ui {
         text.draw(list, size, x, y, color, text.fit(value, room, size));
     }
 
+    java.util.List<String> wrap(String value, float room) { return text.wrap(value, room, size); }
+
+    /** Wrapped words anywhere in a drawing, from the side this language starts on; returns the height used. */
+    float lines(ImDrawList list, float x, float y, float room, int color, String value) {
+        var lines = wrap(value, room);
+        for (int i = 0; i < lines.size(); i++) text.draw(list, size, mirrored() ? x + room - width(lines.get(i)) : x, y + i * linePitch(), color, lines.get(i));
+        return lines.size() * linePitch();
+    }
+
+    /** Wrapped words centred on {@code middle}; returns the height used. */
+    float centredLines(ImDrawList list, float middle, float y, float room, int color, String value) {
+        var lines = wrap(value, room);
+        for (int i = 0; i < lines.size(); i++) text.draw(list, size, middle - width(lines.get(i)) / 2, y + i * linePitch(), color, lines.get(i));
+        return lines.size() * linePitch();
+    }
+
+    /** One line centred on {@code middle}, cut to {@code room}. */
+    void centred(ImDrawList list, float middle, float y, float room, int color, String value) {
+        String shown = text.fit(value, room, size);
+        text.draw(list, size, middle - width(shown) / 2, y, color, shown);
+    }
+
     // ---------------------------------------------------------------- controls
 
     boolean button(String label) { return button("", label, 0); }
