@@ -57,8 +57,9 @@ double-clicking one of your sprites. It needs an open project and offers to make
 - **Animate:** drag frames into order or up into an animation, set how long each step
   shows, and give a sprite separate pictures for resting, moving, acting, getting hit and
   being beaten.
-- **Behaviour:** choose what the sprite does from cards that act it out, then set its speed, height
-  and so on.
+- **Behaviour:** choose what the sprite does from cards that act it out, then set its speed,
+  height and so on. An enemy can throw things or be a boss, a switch can open a way, and a
+  maker sends out other sprites.
 - **Place in level** goes back to the level with the sprite ready to place.
 
 The studio has its own undo. Its shortcuts are the engine studio's, plus **Ctrl+C/X/V** for
@@ -396,6 +397,8 @@ catalogue yet, from `<folder>/<language>.json`.
   Workspaces menu leaves it out until this editor can show one.
 - **The Sprite Studio needs a mouse and keyboard.** The engine's own studio also works with a
   controller.
+- **Stamps have no list here yet.** **K** saves a selection as a stamp and **U** places the last
+  one; choosing among several needs the engine's own editor.
 - **Some words stay English.** The names of the games' own objects come from the engine, which
   has them in English only.
 - **No native image.** The editor runs on the JVM. The engine's GraalVM build has not been
