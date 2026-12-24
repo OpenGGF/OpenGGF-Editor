@@ -24,11 +24,16 @@ in OpenGGF.
   what is solid. Every step can be undone.
 - **Draw your own sprites.** The Sprite Studio makes enemies, blocks, items and characters
   that talk, with moving pictures and a ready behaviour, and puts them in your level.
+- **Paint the ground.** Draw on the level itself, one spot at a time or everywhere a tile is
+  used, and give it hills and slopes that the player can run on.
+- **Change how the game looks.** Draw over Sonic, a monitor or an enemy, and put the original
+  back whenever you like.
 - **Direct scenes.** Stageplay places a cast on a level and films it: movement, poses,
   camera, speech, captions, music and sound.
-- **Test and share.** Play from the start or from the cursor, check the level for problems, and
-  save it as one file for a friend. The project hub, templates, level check, music, sharing and
-  campaigns are in the File menu and open the engine's own pages.
+- **Test and share.** Play from the start or from the cursor and see the way you went drawn over
+  the level afterwards. Check the level for problems, and save it as one file for a friend. The
+  project hub, templates, level check, music, sharing and campaigns are in the File menu and open
+  the engine's own pages.
 - **Work in your language.** The editor speaks the 20 languages of the engine and follows the
   engine's language setting while it is open.
 
@@ -41,6 +46,9 @@ and a status bar. **F1** opens a searchable list of every command.
 - **Inspector:** what is chosen and what is under the cursor. Blocks and chunks open as small
   grids to paint in. Objects have named settings where the engine knows them, such as what a
   monitor holds, and a plain number where it does not.
+- **Stamps:** pieces of a level to place again, listed with pictures beside the blocks and
+  objects. **K** keeps the selection as a stamp, a click hangs one from the cursor, and a right
+  click renames or deletes it.
 - **Toolbar:** terrain, objects or rings; front or back layer; the collision view; undo, redo,
   save, share and playtest.
 
@@ -53,18 +61,41 @@ double-clicking one of your sprites. It needs an open project and offers to make
 - **Draw:** pencil, eraser, fill, lines, rectangles, ellipses, selection, mirror drawing and a
   touch area. The wheel zooms, the middle button or Space moves the picture.
 - **Colours:** fifteen to a palette and clear, set in the eight steps a Genesis has. Sprites can share
-  a palette. One click makes a row of shades between two colours.
+  a palette; the studio then asks whether a change is for this sprite or for all of them. One click
+  makes a row of shades between two colours.
 - **Animate:** drag frames into order or up into an animation, set how long each step
   shows, and give a sprite separate pictures for resting, moving, acting, getting hit and
   being beaten.
 - **Behaviour:** choose what the sprite does from cards that act it out, then set its speed,
   height and so on. An enemy can throw things or be a boss, a switch can open a way, and a
-  maker sends out other sprites.
+  maker sends out other sprites, which you choose by their pictures. Rarer settings are under
+  **More settings**.
 - **Place in level** goes back to the level with the sprite ready to place.
+- **Delete** says which sprites use the one you are deleting and how many of it stand in the level.
 
-The studio has its own undo. Its shortcuts are the engine studio's, plus **Ctrl+C/X/V** for
-the clipboard; **?** shows them all. To bring in a PNG, use **File > Sprite files**, or drop
-the file on the window.
+**Pictures in and out:** Ctrl+O brings in a PNG or a shared sprite, and so does dropping the file
+onto the window. You see what it becomes first, and can add it as a new sprite or into the open
+one. Save a picture, a sheet of all frames, or a sprite file for a friend. The studio never writes
+over a file that is already there.
+
+**Change how things look** (Ctrl+L) lists the characters and objects of the game. Draw over their
+poses, change their colours, hold **A** to see the original, and put back one pose or all of them.
+With a monitor or enemy chosen in the level, the button in the inspector goes straight to it.
+
+**Paint the ground** is in the **Workspaces** menu and in the inspector, and opens the spot under
+the cursor. **Picture** draws with the level's own colours. **Shape** is what the player stands on:
+put down a ready slope, drag the edge of the ground by hand, or let the shape follow the picture.
+A small ball shows which way it would roll. Choose whether a change counts **only here** or
+**everywhere** the same piece is used. Undo works in the level too.
+
+**Copy and paste** works between sprites, looks and the ground. Mark an area with the select tool,
+copy it, open the other one and paste. The piece takes the closest colours that are there and can be
+moved until **Enter** puts it down. The game's own drawings stay where they are: from a look only
+what you drew yourself is copied.
+
+**Esc** gives up a stroke or a slider while the button is still down, puts a piece in hand down, and
+otherwise goes one page back. The studio has its own undo and the same shortcuts as the engine's
+studio, at the letters of your keyboard's layout; **?** shows them all.
 
 ## Level authoring controls
 
@@ -376,29 +407,28 @@ JVM per ROM prevents palette-publication state from contaminating the pictures.
 Outputs are under `target/editor-polish/`; archive reviewed evidence outside the
 repositories. Without the opt-in these picture tests skip.
 
-`TestSpriteStudio` and `TestSpriteLibrary` drive the studio and the object library with a pointer
-and keys on a real project and need no ROM. `TestSpriteStudioPictures` takes a picture of every
+`TestSpriteStudio`, `TestGroundPage`, `TestSpriteLibrary` and `TestStampLibrary` drive the studio
+and the libraries with a pointer and keys on a real project and need no ROM. `TestLooksPage` does the
+same with the pictures of Sonic 2 and needs `sonic2.rom.path`. `TestSpriteStudioPictures` takes a picture of every
 studio page with `-Dopenggf.editor.studioPictures=en,de,ar`, at
-`-Dopenggf.editor.studioSize=1280x720` (add `x2` for a dense screen), into
+`-Dopenggf.editor.studioSize=1280x720` (add `x2` for a dense screen, and commas for more sizes), into
 `target/desktop-studio/`. `-Dopenggf.editor.drafts=<folder>` shows wording that is not in a
 catalogue yet, from `<folder>/<language>.json`.
 
 ## Known limits
 
 - **An internal ImGui error closes the program.** imgui-java ends the process after any
-  internal ImGui assertion, and Java cannot catch it, so an unbalanced begin/end or
-  push/pop would lose unsaved edits. Before relying on this editor, the code needs balanced
-  helpers and a recovery save.
-- **Untested in a real window.** Input focus, HiDPI and resizing have only been checked
-  with offscreen rendering and simulated input.
+  internal ImGui assertion, and Java cannot catch it. The engine keeps a recovery copy of a project
+  with unsaved changes, made every two minutes and before a playtest, and offers it in the project
+  hub. A Stageplay scene has no such copy yet, so save it often.
+- **Tried in a real window on Linux with Wayland only.** Windows, macOS and X11 are untested, and so
+  is dropping a file from another program onto the window.
 - **No saved dock layout.** `imgui.ini` is disabled, so panels return to their default
   layout on every start.
 - **Route tapes are not here yet.** The engine's own editor has a route tape timeline; the
   Workspaces menu leaves it out until this editor can show one.
 - **The Sprite Studio needs a mouse and keyboard.** The engine's own studio also works with a
   controller.
-- **Stamps have no list here yet.** **K** saves a selection as a stamp and **U** places the last
-  one; choosing among several needs the engine's own editor.
 - **Some words stay English.** The names of the games' own objects come from the engine, which
   has them in English only.
 - **No native image.** The editor runs on the JVM. The engine's GraalVM build has not been
