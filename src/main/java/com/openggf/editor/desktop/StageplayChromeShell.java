@@ -1,5 +1,7 @@
 package com.openggf.editor.desktop;
 
+import com.openggf.editor.EditorLabels;
+import com.openggf.i18n.UiMessages;
 import com.openggf.stageplay.StageplayDocument;
 import com.openggf.stageplay.StageplayDialogue;
 import com.openggf.stageplay.StageplayTimeline;
@@ -17,8 +19,10 @@ import imgui.type.ImString;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
+import java.util.Map;
 import java.util.function.Consumer;
+
+import static com.openggf.i18n.UiMessages.text;
 
 /** Desktop presentation of the engine-owned Stageplay authoring workspace. */
 final class StageplayChromeShell implements com.openggf.stageplay.editor.StageplayRouteOverlay.Painter {
@@ -37,17 +41,19 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
     }
     record CueRow(int frame, String track, String detail, String actorId) { }
 
-    private static final String CAST = "Cast##stageplay";
-    private static final String INSPECTOR = "Direction##stageplay";
-    private static final String TIMELINE = "Timeline##stageplay";
+    private static final String CAST = "stageplayCast";
+    private static final String INSPECTOR = "stageplayDirection";
+    private static final String TIMELINE = "stageplayTimeline";
     private static final int FIXED_WINDOW = ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoMove
             | ImGuiWindowFlags.NoDocking | ImGuiWindowFlags.NoSavedSettings
             | ImGuiWindowFlags.NoBringToFrontOnFocus | ImGuiWindowFlags.NoNavFocus;
-    private static final float TOOLBAR_HEIGHT = 70;
     private static final float STATUS_HEIGHT = 28;
     private static final int ROW_PAGE_SIZE = 64;
 
     private final EditorChromeHost host;
+    private Ui ui;
+    private float toolbarHeight = 70;
+    private long rowRevision = -1;
     private final ImString filter = new ImString(128);
     private boolean layoutBuilt;
     private boolean compactLayout;
@@ -73,6 +79,7 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
     }
 
     EditorChromeShell.Area draw(Frame frame) {
+        ui = host.ui();
         ImGui.pushFont(host.bodyFont(), EditorChromeHost.BODY_SIZE);
         try {
             ImGui.beginDisabled(frame.workspace.recording());
@@ -83,7 +90,7 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
             float x = viewport.getPosX(), y = viewport.getPosY() + menuHeight;
             float width = viewport.getSizeX(), height = viewport.getSizeY() - menuHeight;
             toolbar(frame, x, y, width);
-            dockspace(x, y + TOOLBAR_HEIGHT, width, height - TOOLBAR_HEIGHT - STATUS_HEIGHT);
+            dockspace(x, y + toolbarHeight, width, height - toolbarHeight - STATUS_HEIGHT);
             ImGui.beginDisabled(frame.workspace.recording());
             try {
                 cast(frame);
@@ -103,7 +110,7 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
         if (!ImGui.beginMainMenuBar()) return 0;
         try {
             float height = ImGui.getWindowHeight();
-            if (ImGui.beginMenu("File")) {
+            if (ui.beginMenu(text("editor.stageplay_menu_presentation.file_1axlo"))) {
                 try {
                     menuItem(frame, Action.NEW, "");
                     menuItem(frame, Action.OPEN, "");
@@ -114,19 +121,19 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
                     menuItem(frame, Action.SAVE_AS, "Ctrl+Shift+S");
                     menuItem(frame, Action.EXPORT, "");
                     ImGui.separator();
-                    if (ImGui.menuItem("Level editor", "F4")) frame.queue.accept(frame.workspace::deactivate);
+                    if (ui.menuItem(Action.EXIT.label(), "F4")) frame.queue.accept(frame.workspace::deactivate);
                 } finally { ImGui.endMenu(); }
             }
-            if (ImGui.beginMenu("Edit")) {
+            if (ui.beginMenu(text("editor.menu.group.edit"))) {
                 try {
-                    if (ImGui.menuItem("Undo", "Ctrl+Z", false, frame.workspace.controller().canUndo())) frame.invoke(Action.UNDO);
-                    if (ImGui.menuItem("Redo", "Ctrl+Y", false, frame.workspace.controller().canRedo())) frame.invoke(Action.REDO);
+                    if (ui.menuItem("", Action.UNDO.label(), "Ctrl+Z", false, frame.workspace.controller().canUndo())) frame.invoke(Action.UNDO);
+                    if (ui.menuItem("", Action.REDO.label(), "Ctrl+Y", false, frame.workspace.controller().canRedo())) frame.invoke(Action.REDO);
                     ImGui.separator();
                     menuItem(frame, Action.SCENE, "");
                     menuItem(frame, Action.FILM_FORMAT, "");
                 } finally { ImGui.endMenu(); }
             }
-            if (ImGui.beginMenu("Direct")) {
+            if (ui.beginMenu(text("editor.desktop.stageplay.direct"))) {
                 try {
                     for (Action action : List.of(Action.ADD_ACTOR, Action.EDIT_ACTOR, Action.DELETE_ACTOR,
                             Action.SET_KEY, Action.PUPPET_ACTIONS, Action.PLACE_ON_FLOOR, Action.ROUTE_HELPER, Action.OBJECTS, Action.DELETE_KEY, Action.CAMERA_MODE, Action.SET_CAMERA_KEY, Action.CAMERA_KEY,
@@ -134,52 +141,60 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
                         menuItem(frame, action, "");
                 } finally { ImGui.endMenu(); }
             }
-            if (ImGui.beginMenu("View")) {
+            if (ui.beginMenu(text("editor.menu.group.view"))) {
                 try {
-                    if (ImGui.menuItem("All Stageplay commands", "F1")) toggleCommandPalette();
-                    if (ImGui.menuItem("Reset panel layout")) layoutBuilt = false;
+                    if (ui.menuItem(EditorIcons.SEARCH, text("editor.menu.main.all_commands"), "F1")) toggleCommandPalette();
+                    if (ui.menuItem(text("editor.desktop.reset_layout"), "")) layoutBuilt = false;
                 } finally { ImGui.endMenu(); }
             }
-            String state = frame.workspace.controller().dirty() ? "Unsaved changes"
-                    : frame.workspace.path() == null ? "New scene" : "Saved";
-            ImGui.setCursorPosX(Math.max(ImGui.getCursorPosX(), ImGui.getWindowWidth() - ImGui.calcTextSizeX(state) - 18));
-            ImGui.textColored(frame.workspace.controller().dirty() ? EditorChromeTheme.UNSAVED : EditorChromeTheme.SAVED, state);
+            String state = frame.workspace.controller().dirty() ? text("menu.mods.merge.unsaved_changes")
+                    : frame.workspace.path() == null ? text("editor.stageplay_workspace.new_scene_1y5ft2k") : text("editor.editor_hud_painter.saved_1bfcyv");
+            ImGui.setCursorPosX(Math.max(ImGui.getCursorPosX(), ImGui.getWindowWidth() - ui.width(state) - 18));
+            ui.colored(frame.workspace.controller().dirty() ? EditorChromeTheme.UNSAVED : EditorChromeTheme.SAVED, state);
             return height;
         } finally { ImGui.endMainMenuBar(); }
     }
 
-    private static void menuItem(Frame frame, Action action, String shortcut) {
-        if (ImGui.menuItem(action.label(), shortcut)) frame.invoke(action);
+    private void menuItem(Frame frame, Action action, String shortcut) {
+        if (ui.menuItem(action.label(), shortcut)) frame.invoke(action);
     }
 
     private void toolbar(Frame frame, float x, float y, float width) {
         ImGui.setNextWindowPos(x, y);
-        ImGui.setNextWindowSize(width, TOOLBAR_HEIGHT);
+        ImGui.setNextWindowSize(width, toolbarHeight);
         if (ImGui.begin("##stageplayToolbar", FIXED_WINDOW)) {
-            ImGui.textColored(EditorChromeTheme.SELECTION, "STAGEPLAY");
-            ImGui.sameLine();
-            ImGui.beginDisabled(frame.workspace.recording());
-            if (ImGui.button("Level editor  F4")) frame.queue.accept(frame.workspace::deactivate);
-            ImGui.sameLine(0, 20);
-            if (ImGui.button(frame.workspace.controller().playing() ? "Pause" : "Play")) frame.invoke(Action.PLAY);
+            boolean recording = frame.workspace.recording(), camera = frame.workspace.cameraMode();
+            ImGui.beginDisabled(recording);
+            if (ui.button(Action.EXIT.label() + "  F4")) frame.queue.accept(frame.workspace::deactivate);
+            if (flowButton(frame.workspace.controller().playing() ? EditorIcons.PAUSE : EditorIcons.PLAY,
+                    frame.workspace.controller().playing() ? text("editor.stageplay_hud.pause_19rys6") : text("editor.stageplay_hud.play_1hdg4")))
+                frame.invoke(Action.PLAY);
             ImGui.endDisabled();
-            ImGui.sameLine();
-            if (ImGui.button("Stop")) frame.invoke(Action.STOP);
-            ImGui.sameLine();
-            if (ImGui.button(frame.workspace.recording() ? "Finish take" : frame.workspace.cameraMode() ? "Record camera R" : "Record actor R")) {
-                if (frame.workspace.recording()) frame.queue.accept(frame.workspace::stop);
-                else frame.invoke(frame.workspace.cameraMode() ? Action.RECORD_CAMERA : Action.RECORD);
+            if (flowButton(EditorIcons.STOP, Action.STOP.label())) frame.invoke(Action.STOP);
+            if (flowButton(EditorIcons.CIRCLE_DOT, recording ? text("editor.desktop.stageplay.finish_take")
+                    : withKey(camera ? text("editor.desktop.stageplay.record_camera") : text("editor.desktop.stageplay.record_actor"), "R"))) {
+                if (recording) frame.queue.accept(frame.workspace::stop);
+                else frame.invoke(camera ? Action.RECORD_CAMERA : Action.RECORD);
             }
-            if (ImGui.isItemHovered()) ImGui.setTooltip("One take is one undo. Live: A/D move, W jump, release/S brake. Posed: WASD choreography. Camera: WASD/arrows pan. Q/E zoom.");
-            ImGui.sameLine();
-            ImGui.beginDisabled(frame.workspace.recording());
-            if (ImGui.button(frame.workspace.cameraMode() ? "Camera mode ON  C" : "Direct camera  C")) frame.invoke(Action.CAMERA_MODE);
+            ui.tooltip(text("editor.desktop.stageplay.take_help"));
+            ImGui.beginDisabled(recording);
+            if (camera) ImGui.pushStyleColor(ImGuiCol.Button, EditorChromeTheme.ACCENT);
+            if (flowButton("", withKey(Action.CAMERA_MODE.label(), "C"))) frame.invoke(Action.CAMERA_MODE);
+            if (camera) ImGui.popStyleColor();
             ImGui.endDisabled();
-            ImGui.textDisabled(frame.workspace.cameraMode()
-                    ? "CAMERA: WASD / arrows pan | Q / E zoom | K capture key | R record | C exit"
-                    : frame.workspace.controller().document().name() + "   |   C camera direction   |   F1 all commands");
+            ui.clipped(camera ? text("editor.desktop.stageplay.camera_keys_help")
+                    : frame.workspace.controller().document().name(), EditorChromeTheme.TEXT_DIM);
+            // The next frame makes room for as many rows as the words of this language took.
+            toolbarHeight = ImGui.getItemRectMaxY() - ImGui.getWindowPosY() + ImGui.getStyle().getWindowPaddingY();
         }
         ImGui.end();
+    }
+
+    private static String withKey(String label, String key) { return label + "  " + key; }
+
+    private boolean flowButton(String icon, String label) {
+        ui.beside(ui.buttonWidth(icon, label));
+        return ui.button(icon, label, 0);
     }
 
     private void dockspace(float x, float y, float width, float height) {
@@ -198,13 +213,13 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
                 var left = new ImInt(); var right = new ImInt(); var rest = new ImInt(); var center = new ImInt(); var bottom = new ImInt();
                 imgui.internal.ImGui.dockBuilderSplitNode(dockId, ImGuiDir.Down, .28f, bottom, rest);
                 imgui.internal.ImGui.dockBuilderSplitNode(rest.get(), ImGuiDir.Left, Math.min(.25f, 245f / Math.max(1, width)), left, center);
-                imgui.internal.ImGui.dockBuilderDockWindow(CAST, left.get());
-                if (compact) imgui.internal.ImGui.dockBuilderDockWindow(INSPECTOR, left.get());
+                imgui.internal.ImGui.dockBuilderDockWindow("###" + CAST, left.get());
+                if (compact) imgui.internal.ImGui.dockBuilderDockWindow("###" + INSPECTOR, left.get());
                 else {
                     imgui.internal.ImGui.dockBuilderSplitNode(center.get(), ImGuiDir.Right, Math.min(.35f, 310f / Math.max(1, width - 245)), right, rest);
-                    imgui.internal.ImGui.dockBuilderDockWindow(INSPECTOR, right.get());
+                    imgui.internal.ImGui.dockBuilderDockWindow("###" + INSPECTOR, right.get());
                 }
-                imgui.internal.ImGui.dockBuilderDockWindow(TIMELINE, bottom.get());
+                imgui.internal.ImGui.dockBuilderDockWindow("###" + TIMELINE, bottom.get());
                 imgui.internal.ImGui.dockBuilderFinish(dockId);
                 layoutBuilt = true;
                 compactLayout = compact;
@@ -218,169 +233,172 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
     }
 
     private void cast(Frame frame) {
-        if (ImGui.begin(CAST)) {
-            ImGui.textColored(EditorChromeTheme.SELECTION, "Actors");
-            ImGui.textDisabled(worldLabel(frame.workspace));
-            ImGui.separator();
-            if (ImGui.button("Add actor", -1, 0)) frame.invoke(Action.ADD_ACTOR);
-            if (ImGui.button("Object cast", -1, 0)) frame.invoke(Action.OBJECTS);
+        if (ui.beginPanel(text("editor.stageplay_hud.cast_18uvz"), CAST)) {
+            ui.dimParagraph(text("editor.desktop.stageplay.native_world"));
+            if (ui.button(Action.ADD_ACTOR.label(), -1)) frame.invoke(Action.ADD_ACTOR);
+            if (ui.button(text("editor.stageplay.presentation.title_object_cast"), -1)) frame.invoke(Action.OBJECTS);
             var actors = frame.workspace.controller().document().actors();
-            if (actors.isEmpty()) ImGui.textDisabled("Add an actor to begin.");
+            if (actors.isEmpty()) ui.dimParagraph(text("editor.stageplay_hud.add_an_actor_to_start_directing_1n3pb6h"));
             for (var actor : actors) {
-                ImGui.pushID(actor.id());
-                try {
-                    if (ImGui.selectable(actor.name(), actor.id().equals(frame.workspace.controller().selectedActorId()))) frame.select(actor.id());
-                    boolean physical = frame.workspace.controller().document().puppets().stream().anyMatch(p -> p.actorId().equals(actor.id()));
-                    ImGui.textDisabled(gameName(actor.gameId()) + " / " + (physical ? "Live" : "Posed"));
-                    ImGui.spacing();
-                } finally { ImGui.popID(); }
+                boolean physical = frame.workspace.controller().document().puppets().stream().anyMatch(p -> p.actorId().equals(actor.id()));
+                actor(frame, actor.id(), actor.name(), gameName(actor.gameId()) + " / "
+                        + (physical ? text("editor.value.live") : text("editor.value.posed")));
             }
-            for (var actor : frame.workspace.controller().document().objectActors()) {
-                ImGui.pushID(actor.id());
-                try {
-                    if (ImGui.selectable(actor.name(), actor.id().equals(frame.workspace.controller().selectedActorId()))) frame.select(actor.id());
-                    ImGui.textDisabled(gameName(actor.gameId()) + " / Object");
-                } finally { ImGui.popID(); }
-            }
+            for (var actor : frame.workspace.controller().document().objectActors())
+                actor(frame, actor.id(), actor.name(), gameName(actor.gameId()) + " / " + text("editor.editor_hud_painter.object_12ydt9b"));
             ImGui.separator();
-            if (ImGui.button("Scene and set", -1, 0)) frame.invoke(Action.SCENE);
-            if (ImGui.button("Camera key", -1, 0)) frame.invoke(Action.CAMERA_KEY);
-            if (ImGui.button("Camera shake", -1, 0)) frame.invoke(Action.CAMERA_EFFECTS);
-            if (ImGui.button("Scene changes", -1, 0)) frame.invoke(Action.SCENE_CHANGES);
-            if (ImGui.button("Film format", -1, 0)) frame.invoke(Action.FILM_FORMAT);
-            if (ImGui.button("Dialogue", -1, 0)) frame.invoke(Action.DIALOGUE);
-            if (ImGui.button("Speaker voice", -1, 0)) frame.invoke(Action.SPEAKER_VOICE);
-            if (ImGui.button("Caption", -1, 0)) frame.invoke(Action.CAPTION);
-            if (ImGui.button("Audio", -1, 0)) frame.invoke(Action.AUDIO);
+            for (Action action : List.of(Action.SCENE, Action.CAMERA_KEY, Action.CAMERA_EFFECTS, Action.SCENE_CHANGES, Action.FILM_FORMAT,
+                    Action.DIALOGUE, Action.SPEAKER_VOICE, Action.CAPTION, Action.AUDIO))
+                if (ui.button(action.label(), -1)) frame.invoke(action);
         }
         ImGui.end();
     }
 
-    private void heading(String title) {
-        ImGui.dummy(0, 12);
-        ImGui.pushFont(host.headingFont(), EditorChromeHost.HEADING_SIZE);
-        ImGui.textColored(EditorChromeTheme.SELECTION, title);
-        ImGui.popFont();
+    private void actor(Frame frame, String id, String name, String kind) {
+        ImGui.pushID(id);
+        try {
+            if (ui.selectable("actor", name, id.equals(frame.workspace.controller().selectedActorId()))) frame.select(id);
+            ui.dimParagraph(kind);
+            ImGui.spacing();
+        } finally { ImGui.popID(); }
     }
 
-    private static void hint(String text) { if (ImGui.isItemHovered()) ImGui.setTooltip(text); }
+    private void heading(String title) {
+        ImGui.dummy(0, 12);
+        ui.heading(title, EditorChromeTheme.SELECTION);
+    }
 
-    private static void swatch(String label, int rgb) {
+    private void swatch(String label, int rgb) {
         ImGui.colorButton("##"+label, ((rgb>>16)&255)/255f, ((rgb>>8)&255)/255f, (rgb&255)/255f, 1, 0, 8, 8);
-        ImGui.sameLine(0, 4); ImGui.textDisabled(label);
+        ImGui.sameLine(0, 4); ui.dim(label);
+    }
+
+    private void place(double x, double y) {
+        ui.paragraph(text("editor.stageplay_menu_presentation.position_dfplqh") + "   " + coordinate(x) + ", " + coordinate(y));
     }
 
     private void inspector(Frame frame) {
-        if (ImGui.begin(INSPECTOR)) {
+        if (ui.beginPanel(text("editor.desktop.stageplay.directing"), INSPECTOR)) {
             var route = frame.workspace.routeOverlay();
             if (route != null) {
-                heading("Route");
-                StageplayFormView.statusLine(route.result().success() ? EditorChromeTheme.SAVED : EditorChromeTheme.WARNING,route.summary());
-                hint(route.reason()+"\n"+route.motionSummary());
-                swatch("Walk", com.openggf.stageplay.editor.StageplayRouteOverlay.GROUND); ImGui.sameLine();
-                swatch("Air", com.openggf.stageplay.editor.StageplayRouteOverlay.AIR);
-                hint("Square: start. Diamond: goal. Cross: stopped or actual position.");
+                heading(text("editor.route_tape.title_route"));
+                ui.notice(route.result().success() ? EditorChromeTheme.SAVED : EditorChromeTheme.WARNING, route.summary());
+                ui.tooltip(route.reason()+"\n"+route.motionSummary());
+                String air = text("editor.stageplay_hud.air_1esq");
+                swatch(text("editor.stageplay_hud.walk_1lmg9"), com.openggf.stageplay.editor.StageplayRouteOverlay.GROUND);
+                ui.beside(ui.width(air) + 12);
+                swatch(air, com.openggf.stageplay.editor.StageplayRouteOverlay.AIR);
+                ui.tooltip(text("editor.desktop.stageplay.route_marks"));
             }
             var controller = frame.workspace.controller();
             var actor = controller.document().actors().stream()
                     .filter(value -> value.id().equals(controller.selectedActorId())).findFirst().orElse(null);
             if (frame.workspace.cameraMode()) {
                 var camera = frame.workspace.directorCamera();
-                heading("Camera direction");
-                ImGui.text("Position   " + coordinate(camera.x()) + ", " + coordinate(camera.y()));
-                ImGui.text("Zoom       " + coordinate(camera.zoom()));
-                hint("WASD / arrows pan. Q / E zoom. Shift moves faster. Capture saves framing; seeking discards unkeyed framing.");
-                if (ImGui.button("Capture key  K", -1, 0)) frame.invoke(Action.SET_CAMERA_KEY);
-                if (ImGui.button("Edit camera keys", -1, 0)) frame.invoke(Action.CAMERA_KEY);
-                hint("Camera keys animate pans and zoom; follow an actor or frame a group in Advanced.");
-                if (ImGui.button("Record camera  R", -1, 0)) frame.invoke(Action.RECORD_CAMERA);
-                if (ImGui.button("Camera shake", -1, 0)) frame.invoke(Action.CAMERA_EFFECTS);
-                hint("Shake is layered over the base camera.");
+                heading(text("editor.stageplay_hud.camera_x9ch8l"));
+                place(camera.x(), camera.y());
+                ui.paragraph(text("editor.stageplay_menu_presentation.zoom_1ntv7") + "   " + coordinate(camera.zoom()));
+                if (ui.button(withKey(text("editor.menu.stageplay_hud.capture_key"), "K"), -1)) frame.invoke(Action.SET_CAMERA_KEY);
+                ui.tooltip(text("editor.desktop.stageplay.capture_help"));
+                if (ui.button(Action.CAMERA_KEY.label(), -1)) frame.invoke(Action.CAMERA_KEY);
+                ui.tooltip(text("editor.desktop.stageplay.camera_key_help"));
+                if (ui.button(withKey(text("editor.desktop.stageplay.record_camera"), "R"), -1)) frame.invoke(Action.RECORD_CAMERA);
+                if (ui.button(Action.CAMERA_EFFECTS.label(), -1)) frame.invoke(Action.CAMERA_EFFECTS);
+                ui.tooltip(text("editor.desktop.stageplay.shake_help"));
             } else if (actor == null) {
-                heading("Direction");
-                ImGui.textDisabled("Select an actor to direct.");
+                ui.dimParagraph(text("editor.desktop.stageplay.select_actor"));
             } else {
-                heading("Who"); ImGui.text(actor.name());
+                heading(actor.name());
                 boolean physical = frame.workspace.selectedActorIsPuppet();
-                heading(physical ? "Live / native physics" : "Posed / position and pose");
-                hint("Live uses native movement and abilities. Posed uses position, animation and pose keys. A Live player can switch to Posed at a key and hand back later. Placement applies at shot boundaries and hand-backs.");
+                ui.paragraph(physical ? text("editor.desktop.stageplay.live_mode") : text("editor.desktop.stageplay.posed_mode"));
+                ui.tooltip(text("editor.desktop.stageplay.mode_help"));
                 var world = frame.workspace.previewFrame().world();
                 if (world != null) world.actors().stream().filter(a -> a.actorId().equals(actor.id())).findFirst().ifPresent(state -> {
                     frame.workspace.previewFrame().actors().stream().filter(a->a.actorId().equals(actor.id())).findFirst().ifPresent(pose->
-                            ImGui.text("Position   "+coordinate(pose.x())+", "+coordinate(pose.y())));
-                    StageplayFormView.statusLine(state.dead()||state.hurt()?EditorChromeTheme.WARNING:EditorChromeTheme.SAVED,
-                            state.dead()?"Dead":state.hurt()?"Hurt":"Ready");
-                    hint(liveActorStatus(state)+"\n"+frame.workspace.selectedActorStatus());
+                            place(pose.x(), pose.y()));
+                    ui.notice(state.dead()||state.hurt()?EditorChromeTheme.WARNING:EditorChromeTheme.SAVED, condition(state));
+                    ui.tooltip(liveActorStatus(state)+"\n"+frame.workspace.selectedActorStatus());
                 });
                 if (!physical) {
                     StageplayDocument.ActorKey key = actor.keys().getFirst();
                     for (var candidate : actor.keys()) if (candidate.frame() <= controller.frame()) key = candidate; else break;
-                    ImGui.text("Key   " + key.frame() + " frames");
-                    ImGui.text(key.pose() >= 0 ? "Pose   " + key.pose() : "Animation   " + key.animation());
-                    hint("Facing: "+key.facing()+". Visible: "+key.visible()+". Scale: "+coordinate(key.scale())+". Easing: "+key.interpolation());
+                    ui.paragraph(text("editor.desktop.stageplay.key_frame", Map.of("frame", String.valueOf(key.frame()))));
+                    ui.paragraph(poseLabel(key));
+                    ui.tooltip(text("editor.desktop.stageplay.key_details", Map.of("facing", EditorLabels.value(key.facing().name()),
+                            "visible", yesNo(key.visible()), "scale", coordinate(key.scale()), "easing", EditorLabels.value(key.interpolation().name()))));
                 }
                 ImGui.dummy(0,20);
-                if (ImGui.button(physical ? "Direct actions  K" : "Set actor key  K", -1, 0)) frame.invoke(Action.SET_KEY);
-                hint("Move, jump or use an ability. Target objects and wait conditions are available in the action forms.");
-                if (ImGui.button("Place on floor", -1, 0)) frame.invoke(Action.PLACE_ON_FLOOR);
-                if (ImGui.button("Plan route", -1, 0)) frame.invoke(Action.ROUTE_HELPER);
-                if (ImGui.button("Actor properties", -1, 0)) frame.invoke(Action.EDIT_ACTOR);
-                heading("Edit");
-                if (ImGui.button(physical ? "Delete action" : "Delete key", -1, 0)) frame.invoke(Action.DELETE_KEY);
-                if (ImGui.button("Remove actor", -1, 0)) frame.invoke(Action.DELETE_ACTOR);
+                if (ui.button(withKey(Action.SET_KEY.label(), "K"), -1)) frame.invoke(Action.SET_KEY);
+                ui.tooltip(text("editor.desktop.stageplay.actions_help"));
+                for (Action action : List.of(Action.PLACE_ON_FLOOR, Action.ROUTE_HELPER, Action.EDIT_ACTOR))
+                    if (ui.button(action.label(), -1)) frame.invoke(action);
+                heading(text("editor.menu.group.edit"));
+                if (ui.button(Action.DELETE_KEY.label(), -1)) frame.invoke(Action.DELETE_KEY);
+                if (ui.button(Action.DELETE_ACTOR.label(), -1)) frame.invoke(Action.DELETE_ACTOR);
             }
-            heading("Details");
-            if (ImGui.button("Direction help", -1, 0)) frame.invoke(Action.DETAILS);
-            hint("Select timeline keys or cues to seek. All forms are shared with the in-engine editor.");
-            if (frame.workspace.recording()) StageplayFormView.statusLine(EditorChromeTheme.WARNING, "Recording · Space Stop");
+            heading(text("menu.mods.ui.details"));
+            if (ui.button(Action.DETAILS.label(), -1)) frame.invoke(Action.DETAILS);
+            if (frame.workspace.recording()) ui.notice(EditorChromeTheme.WARNING, text("editor.desktop.stageplay.recording"));
         }
         ImGui.end();
     }
 
-    private static String friendly(String text) {
-        return java.util.regex.Pattern.compile("\\b[A-Z][A-Z_]{2,}\\b").matcher(text).replaceAll(m -> java.util.Arrays.stream(m.group().split("_"))
-                .map(w -> w.charAt(0)+w.substring(1).toLowerCase(Locale.ROOT)).collect(java.util.stream.Collectors.joining(" ")));
+    private static String yesNo(boolean value) {
+        return value ? text("editor.sprite_studio.value.yes") : text("editor.sprite_studio.value.no");
+    }
+
+    private static String condition(StageplayTimeline.LiveActor actor) {
+        return actor.dead() ? text("editor.desktop.stageplay.dead") : actor.hurt() ? text("editor.value.hurt")
+                : text("editor.level_editor_controller.ready_1axoqr");
+    }
+
+    private static String poseLabel(StageplayDocument.ActorKey key) {
+        return key.pose() >= 0 ? text("editor.stageplay_hud.pose_190h8he", Map.of("value0", String.valueOf(key.pose())))
+                : text("editor.stageplay_hud.animation_d9nkdb", Map.of("value0", String.valueOf(key.animation())));
     }
 
     private static String coordinate(double value) { return java.math.BigDecimal.valueOf(value).setScale(2,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString(); }
 
-    private static String gameName(String game) { return switch(game){case "s1"->"Sonic 1";case "s2"->"Sonic 2";case "s3k"->"Sonic 3 & K";default->game;}; }
-
-    static String worldLabel(StageplayWorkspace workspace) {
-        return "Native world / objects and rings";
+    private static String gameName(String game) {
+        return switch (game) {
+            case "s1" -> text("editor.editor_project_workspace.sonic_1_1t0f5st");
+            case "s2" -> text("editor.editor_project_workspace.sonic_2_1t0f5su");
+            case "s3k" -> text("editor.stageplay_menu_presentation.sonic_3_k_do22q8");
+            default -> game;
+        };
     }
 
     static String liveActorStatus(StageplayTimeline.LiveActor actor) {
-        return "Shared rings: " + actor.rings() + (actor.ringDelta() == 0 ? "" : " (" + (actor.ringDelta() > 0 ? "+" : "") + actor.ringDelta() + ")")
-                + " | " + (actor.dead() ? "Dead" : actor.hurt() ? "Hurt" : "Ready")
-                + "\nAbility: " + actor.ability() + " / " + actor.abilityState() + " / " + actor.abilityTimer() + " ticks"
-                + (actor.onObject() ? "\nRiding layout #" + actor.ridingLayoutIndex() : "")
-                + "\nTarget: " + actor.targetStatus();
+        String rings = actor.rings() + (actor.ringDelta() == 0 ? "" : " (" + (actor.ringDelta() > 0 ? "+" : "") + actor.ringDelta() + ")");
+        return text("editor.desktop.stageplay.shared_rings", Map.of("rings", rings)) + "\n" + condition(actor) + "\n"
+                + text("editor.desktop.stageplay.ability", Map.of("ability", EditorLabels.value(actor.ability()),
+                        "state", String.valueOf(actor.abilityState()), "ticks", String.valueOf(actor.abilityTimer())))
+                + (actor.onObject() ? "\n" + text("editor.desktop.stageplay.riding", Map.of("object", String.valueOf(actor.ridingLayoutIndex()))) : "")
+                + "\n" + text("editor.desktop.stageplay.target", Map.of("status", EditorLabels.value(actor.targetStatus())));
     }
 
     private static String commandDetail(StageplayDocument.PuppetCommand command) {
-        String destination = command.target().layoutIndex() >= 0
-                ? "Layout #" + command.target().layoutIndex() + " + " + coordinate(command.target().offsetX()) + ", " + coordinate(command.target().offsetY())
-                : "Goal " + coordinate(command.x()) + ", " + coordinate(command.y());
+        boolean object = command.target().layoutIndex() >= 0;
+        String destination = object
+                ? text("editor.desktop.stageplay.placed_object", Map.of("object", String.valueOf(command.target().layoutIndex()),
+                        "x", coordinate(command.target().offsetX()), "y", coordinate(command.target().offsetY())))
+                : text("editor.stageplay_hud.goal_1bos3") + " " + coordinate(command.x()) + ", " + coordinate(command.y());
+        String frames = String.valueOf(command.holdFrames());
         String detail = switch (command.kind()) {
             case MOVE_TO, FLY_TO, GLIDE_TO -> destination + " / " + Math.round(command.urgency() * 100) + "%";
-            case HOVER -> "Hold native hover for " + command.holdFrames() + " frames";
-            case JUMP -> "Hold " + command.holdFrames() + " frames";
-            case STOP -> "Native braking";
-            case WAIT -> "Wait for " + command.condition() + (command.target().layoutIndex() >= 0 ? " / " + destination : "");
-            case RELEASE -> "Release native controls";
-            case CROUCH -> "Crouch for " + command.holdFrames() + " frames";
-            case LOOK_UP -> "Look up for " + command.holdFrames() + " frames";
-            case SPINDASH -> "Charge spindash";
-            case FACE_LEFT -> "Face left";
-            case FACE_RIGHT -> "Face right";
-            case ROLL -> "Native roll";
+            case HOVER, JUMP, CROUCH, LOOK_UP -> text("editor.stageplay_hud.hold_frames_8yzerm", Map.of("value0", frames));
+            case STOP -> text("editor.stageplay_hud.native_braking_1p8qi4f");
+            case WAIT -> EditorLabels.value(command.condition().name()) + (object ? " / " + destination : "");
+            case RELEASE -> text("editor.desktop.stageplay.release");
+            case SPINDASH, FACE_LEFT, FACE_RIGHT, ROLL -> "";
         };
-        return detail + (command.timeoutFrames() > 0 ? " / timeout " + command.timeoutFrames() + " frames" : "");
+        String timeout = command.timeoutFrames() > 0
+                ? text("editor.desktop.stageplay.timeout", Map.of("frames", String.valueOf(command.timeoutFrames()))) : "";
+        return detail + (detail.isEmpty() || timeout.isEmpty() ? "" : " / ") + timeout;
     }
 
     private void timeline(Frame frame) {
-        if (ImGui.begin(TIMELINE)) {
+        if (ui.beginPanel(text("editor.desktop.stageplay.timeline"), TIMELINE)) {
             var controller = frame.workspace.controller();
             int[] playhead = {controller.frame()};
             if (ImGui.button("|<")) frame.seek(0);
@@ -389,25 +407,27 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
             ImGui.sameLine();
             if (ImGui.button(">")) frame.seek(controller.frame() + 1);
             ImGui.sameLine();
-            ImGui.setNextItemWidth(Math.max(120, ImGui.getContentRegionAvailX() - 170));
-            if (ImGui.sliderInt("##stageplayFrame", playhead, 0, controller.document().durationFrames() - 1, "Frame %d")) frame.seek(playhead[0]);
-            ImGui.sameLine();
-            ImGui.textDisabled(controller.document().durationFrames() + " frames / 60 fps");
+            String length = text("editor.desktop.stageplay.length", Map.of("frames", String.valueOf(controller.document().durationFrames())));
+            ImGui.setNextItemWidth(Math.max(120, ImGui.getContentRegionAvailX() - ui.width(length) - 20));
+            if (ui.slider("##stageplayFrame", playhead, 0, controller.document().durationFrames() - 1,
+                    value -> text("editor.desktop.stageplay.frame", Map.of("frame", value)))) frame.seek(playhead[0]);
+            ui.beside(ui.width(length));
+            ui.dim(length);
             List<CueRow> rows = cueRows(controller.document());
             int lastPage = Math.max(0, (rows.size() - 1) / ROW_PAGE_SIZE);
             cuePage = Math.clamp(cuePage, 0, lastPage);
             if (lastPage > 0) {
-                if (ImGui.button("Previous keys")) cuePage = Math.max(0, cuePage - 1);
+                if (ui.button(text("editor.desktop.stageplay.previous_keys"))) cuePage = Math.max(0, cuePage - 1);
                 ImGui.sameLine();
-                if (ImGui.button("Next keys")) cuePage = Math.min(lastPage, cuePage + 1);
+                if (ui.button(text("editor.desktop.stageplay.next_keys"))) cuePage = Math.min(lastPage, cuePage + 1);
                 ImGui.sameLine();
-                ImGui.textDisabled("Page " + (cuePage + 1) + " / " + (lastPage + 1));
+                ui.dim(text("editor.editor_hud.page_1h5f3") + " " + (cuePage + 1) + " / " + (lastPage + 1));
             }
             if (ImGui.beginChild("##stageplayKeys", 0, 0, false)) {
                 for (int index = cuePage * ROW_PAGE_SIZE; index < Math.min(rows.size(), (cuePage + 1) * ROW_PAGE_SIZE); index++) {
                     CueRow row = rows.get(index);
-                    String label = row.frame() + "   " + friendly(row.track()) + "   " + friendly(row.detail()) + "##stageplayCue" + index;
-                    if (ImGui.selectable(label, controller.frame() == row.frame()
+                    String label = row.frame() + "   " + row.track() + (row.detail().isEmpty() ? "" : "   " + row.detail());
+                    if (ui.selectable("stageplayCue" + index, label, controller.frame() == row.frame()
                             && (row.actorId().isEmpty() || controller.selectedActorId().equals(row.actorId())))) {
                         if (!row.actorId().isEmpty()) frame.select(row.actorId());
                         frame.seek(row.frame());
@@ -420,29 +440,33 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
     }
 
     List<CueRow> cueRows(StageplayDocument document) {
-        if (rowDocument == document) return cachedRows;
+        if (rowDocument == document && rowRevision == UiMessages.revision()) return cachedRows;
         var rows = new ArrayList<CueRow>();
         for (var actor : document.actors()) for (var key : actor.keys()) {
             boolean physical = document.puppets().stream().anyMatch(p -> p.actorId().equals(actor.id()));
-            rows.add(new CueRow(key.frame(), actor.name(), physical ? "Placement / visibility"
-                    : key.pose() >= 0 ? "Pose " + key.pose() : "Animation " + key.animation(), actor.id()));
+            rows.add(new CueRow(key.frame(), actor.name(), physical ? text("editor.stageplay_hud.placement_visibility_1kc0yzi")
+                    : poseLabel(key), actor.id()));
         }
         for (var track : document.puppets()) for (var command : track.commands()) {
             var actor = document.actors().stream().filter(a -> a.id().equals(track.actorId())).findFirst().orElseThrow();
-            rows.add(new CueRow(command.frame(), actor.name() + " / " + command.kind(), commandDetail(command), actor.id()));
+            rows.add(new CueRow(command.frame(), actor.name() + " / " + EditorLabels.value(command.kind().name()), commandDetail(command), actor.id()));
         }
-        for (var key : document.camera()) rows.add(new CueRow(key.frame(), "Camera", key.follow().actors().isEmpty()
-                ? key.interpolation().name() : "Follow " + String.join(", ", key.follow().actors()), ""));
-        for (var caption : document.captions()) rows.add(new CueRow(caption.startFrame(), "Caption", caption.text().replace('\n', ' '), ""));
-        for (var cue : document.dialogue()) rows.add(new CueRow(cue.startFrame(), "Dialogue / "+StageplayDialogue.speakerName(document,cue),
-                cue.text().replace('\n',' '),cue.speakerActor()));
-        for (var cue : document.audio()) rows.add(new CueRow(cue.frame(), "Audio", cue.kind().name(), ""));
-        for (var effect : document.cameraEffects()) rows.add(new CueRow(effect.startFrame(), "Camera shake",
-                effect.amplitudeX() + " / " + effect.amplitudeY() + " px, " + effect.frequency() + " Hz to " + effect.endFrame(), ""));
-        for (var change : document.sceneChanges()) rows.add(new CueRow(change.frame(), "Scene change",
-                change.transition() + " / " + change.set().gameId() + " zone " + change.set().zone() + " act " + change.set().act(), ""));
+        for (var key : document.camera()) rows.add(new CueRow(key.frame(), text("editor.stageplay_hud.camera_x9ch8l"), key.follow().actors().isEmpty()
+                ? EditorLabels.value(key.interpolation().name())
+                : text("editor.stageplay_menu_presentation.follow_yw5yvl") + " " + String.join(", ", key.follow().actors()), ""));
+        for (var caption : document.captions()) rows.add(new CueRow(caption.startFrame(), text("editor.stageplay_hud.caption_10o2v2e"), caption.text().replace('\n', ' '), ""));
+        for (var cue : document.dialogue()) rows.add(new CueRow(cue.startFrame(), text("editor.stageplay_hud.dialogue_1m96f18",
+                Map.of("value0", StageplayDialogue.speakerName(document,cue))), cue.text().replace('\n',' '),cue.speakerActor()));
+        for (var cue : document.audio()) rows.add(new CueRow(cue.frame(), text("editor.stageplay_hud.audio_11vgs6"), EditorLabels.value(cue.kind().name()), ""));
+        for (var effect : document.cameraEffects()) rows.add(new CueRow(effect.startFrame(), text("editor.stageplay_hud.camera_shake_y55ffv"),
+                text("editor.stageplay_hud.px_hz_b764t3", Map.of("value0", effect.amplitudeX() + " / " + effect.amplitudeY(),
+                        "value1", String.valueOf(effect.frequency()))) + " / " + effect.endFrame(), ""));
+        for (var change : document.sceneChanges()) rows.add(new CueRow(change.frame(), text("editor.stageplay_hud.scene_change_vbhj38"),
+                EditorLabels.value(change.transition().name()) + " / " + gameName(change.set().gameId()) + " "
+                        + text("editor.desktop.stageplay.level", Map.of("zone", String.valueOf(change.set().zone()), "act", String.valueOf(change.set().act()))), ""));
         rows.sort(Comparator.comparingInt(CueRow::frame));
         rowDocument = document;
+        rowRevision = UiMessages.revision();
         cachedRows = List.copyOf(rows);
         return cachedRows;
     }
@@ -486,24 +510,28 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
             try {frame.workspace.paintPositionPicker(new com.openggf.editor.stageplay.StageplayPositionPicker.Painter(){
                 public void line(float x1,float y1,float x2,float y2,int rgb,float thickness){draw.addLine(x1,y1,x2,y2,color(rgb),thickness);}
                 public void rect(float x,float y,float w,float h,int rgb){draw.addRectFilled(x,y,x+w,y+h,color(rgb));}
-                public void text(String text,float x,float y,int rgb){draw.addText(x,y,color(rgb),text);}
-                public float textWidth(String text){return ImGui.calcTextSizeX(text);}
+                public void text(String words,float x,float y,int rgb){ui.at(draw,x,y,frame.gameWidth,color(rgb),words);}
+                public float textWidth(String words){return ui.width(words);}
             },gx,gy,frame.gameWidth,frame.gameHeight);}finally{draw.popClipRect();}
         }
         draw.addRect(gx - 1, gy - 1, gr + 1, gb + 1, EditorChromeTheme.GRID_LINE);
-        draw.addText(gx, gb + 5, EditorChromeTheme.TEXT_DIM, "Stage preview / "
-                + (frame.gameScale == 0 ? "fit" : frame.gameScale + "x") + " / frame " + frame.workspace.controller().frame());
+        ui.at(draw, gx, gb + 5, Math.max(frame.gameWidth, right - gx), EditorChromeTheme.TEXT_DIM, (frame.gameScale == 0 ? text("settings.value.FIT") : frame.gameScale + "x")
+                + "   " + text("editor.desktop.stageplay.frame", Map.of("frame", String.valueOf(frame.workspace.controller().frame()))));
     }
 
-    private static void status(Frame frame, float x, float y, float width) {
+    private void status(Frame frame, float x, float y, float width) {
         ImGui.setNextWindowPos(x, y);
         ImGui.setNextWindowSize(width, STATUS_HEIGHT);
         if (ImGui.begin("##stageplayStatus", FIXED_WINDOW)) {
-            String path = frame.workspace.path() == null ? "Unsaved scene" : frame.workspace.path().getFileName().toString();
+            String path = frame.workspace.path() == null ? text("editor.stageplay_workspace.new_scene_1y5ft2k") : frame.workspace.path().getFileName().toString();
             var route = frame.workspace.routeOverlay();
-            if(frame.workspace.pickingPosition())ImGui.textColored(EditorChromeTheme.SELECTION,"Pick position · Drag / wheel Pan · S Snap · Enter Pick · Esc Cancel");
-            else {ImGui.textDisabled(path + "   /");ImGui.sameLine();StageplayFormView.statusLine(EditorChromeTheme.TEXT_DIM,route == null ? frame.workspace.statusSummary() : route.summary());
-                hint(frame.workspace.status());}
+            if (frame.workspace.pickingPosition()) ui.clipped(text("editor.desktop.stageplay.pick_help"), EditorChromeTheme.SELECTION);
+            else {
+                ui.dim(path + "   /");
+                ImGui.sameLine();
+                ui.notice(EditorChromeTheme.TEXT_DIM, route == null ? frame.workspace.statusSummary() : route.summary());
+                ui.tooltip(frame.workspace.status());
+            }
         }
         ImGui.end();
     }
@@ -522,19 +550,19 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
         float width = Math.min(500, Math.max(160,viewport.getSizeX()-32));
         ImGui.setNextWindowPos(viewport.getPosX() + (viewport.getSizeX()-width)/2, viewport.getPosY() + 60);
         ImGui.setNextWindowSize(width, Math.max(120,Math.min(500, viewport.getSizeY() - 90)));
-        if (ImGui.begin("Stageplay commands", ImGuiWindowFlags.NoDocking | ImGuiWindowFlags.NoCollapse)) {
+        if (ui.beginPanel(text("editor.stageplay_hud.commands_1q4v6i0"), "stageplayCommands", ImGuiWindowFlags.NoDocking | ImGuiWindowFlags.NoCollapse)) {
             if (focusPalette) { ImGui.setKeyboardFocusHere(); focusPalette = false; }
-            boolean submitted = ImGui.inputTextWithHint("##stageplayCommand", "Find a command", filter,
+            boolean submitted = ui.search("##stageplayCommand", filter, text("editor.desktop.type_command"),
                     imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
-            String query = filter.get().strip().toLowerCase(Locale.ROOT);
+            String query = filter.get().strip().toLowerCase(UiMessages.locale());
             Action first = null;
             for (Action action : Action.values()) {
-                if (!action.label().toLowerCase(Locale.ROOT).contains(query)) continue;
+                if (!action.label().toLowerCase(UiMessages.locale()).contains(query)) continue;
                 if (first == null) first = action;
-                if (ImGui.selectable(action.label())) { frame.invoke(action); closeCommandPalette(); break; }
+                if (ui.selectable(action.name(), action.label(), false)) { frame.invoke(action); closeCommandPalette(); break; }
             }
             if (submitted && first != null && commandPalette) { frame.invoke(first); closeCommandPalette(); }
-            if (ImGui.button("Close  F1 / Esc")) closeCommandPalette();
+            if (ui.button(text("editor.editor_hud.close_12tjh4") + "  F1 / Esc")) closeCommandPalette();
         }
         ImGui.end();
     }

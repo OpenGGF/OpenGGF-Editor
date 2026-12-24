@@ -210,9 +210,9 @@ class TestAuthoringChromePictures {
         var host = (EditorChromeHost) field.get(chrome);
         host.beginFrame(WIDTH, HEIGHT, WIDTH, HEIGHT);
         try {
-            ImGui.begin("Inspector");
+            ImGui.begin("###inspector");
             try {
-                int id = ImGui.getID(label);
+                int id = ImGui.getID("##" + label);
                 ImGui.getStateStorage().setInt(id, open ? 1 : 0);
                 ImGui.setScrollY(0);
                 assertEquals(open ? 1 : 0, ImGui.getStateStorage().getInt(id));

@@ -122,6 +122,7 @@ abstract class EditorPolishPictureFixture {
                 controller.setWorldCursor(new EditorCursorState(monitor.x() + 80, monitor.y() - 40));
                 for (int i = 0; i < 3; i++) render(chrome, null, controller);
                 capture(game + "-desktop-rings");
+                if (game == GameId.S2) languages(chrome, controller, monitor);
             }
             try (var hud = new EditorHudRuntime()) {
                 hud.init(host, 1); assertTrue(hud.isAvailable()); hud.setActive(true);
@@ -166,6 +167,24 @@ abstract class EditorPolishPictureFixture {
             priorGraphics.setViewport(priorViewport[0], priorViewport[1], priorViewport[2], priorViewport[3]);
             priorGraphics.setBatchingEnabled(priorBatching);
         }
+    }
+    /** The same live window in every kind of script, at a common size and at a small one. */
+    private static void languages(ImGuiEditorChrome chrome, LevelEditorController controller,
+                                  com.openggf.level.objects.ObjectSpawn monitor) throws Exception {
+        try {
+            var tags = new java.util.ArrayList<>(com.openggf.i18n.DraftLanguage.PROOFS);
+            tags.addFirst("en");
+            for (String tag : tags) {
+                com.openggf.i18n.DraftLanguage.select(tag);
+                controller.setSpawnEditMode(EditorSpawnEditMode.OBJECTS);
+                controller.setWorldCursor(new EditorCursorState(monitor.x(), monitor.y())); controller.eyedropSpawnAtCursor();
+                for (int i = 0; i < 3; i++) render(chrome, null, controller);
+                capture("language-" + tag + "-objects");
+                controller.setSpawnEditMode(EditorSpawnEditMode.TILES);
+                for (int i = 0; i < 3; i++) render(chrome, null, controller);
+                capture("language-" + tag + "-terrain");
+            }
+        } finally { com.openggf.i18n.DraftLanguage.restore(); }
     }
     private static void render(ImGuiEditorChrome desktop, EditorHudRuntime hud, LevelEditorController controller) {
         if (desktop != null) desktop.update(new InputHandler());

@@ -1,5 +1,7 @@
 package com.openggf.editor.desktop;
 
+import com.openggf.editor.canvas.CanvasText;
+import com.openggf.editor.properties.ObjectPropertyText;
 import com.openggf.editor.EditorCollisionPath;
 import com.openggf.editor.EditorCommandPalette;
 import com.openggf.editor.EditorFocusRegion;
@@ -14,6 +16,7 @@ import com.openggf.level.ChunkDesc;
 import com.openggf.level.MutableLevel;
 import com.openggf.level.PatternDesc;
 import com.openggf.level.objects.ObjectSpawn;
+import com.openggf.i18n.UiMessages;
 import imgui.ImDrawList;
 import imgui.ImGui;
 import imgui.ImGuiViewport;
@@ -29,7 +32,10 @@ import imgui.type.ImString;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Consumer;
+
+import static com.openggf.i18n.UiMessages.text;
 
 /**
  * Builds the editor's window-resolution chrome each frame: menu bar, toolbar, docked library
@@ -38,9 +44,13 @@ import java.util.function.Consumer;
  * validation are unchanged. Returns the free canvas area the game viewport should occupy.
  */
 public final class EditorChromeShell implements AutoCloseable {
-    /** Inputs the shell reads each frame; the engine owns all of them. */
+    /**
+     * Inputs the shell reads each frame; the engine owns all of them. The commands are in the engine's
+     * groups: files and projects, ways to play, and the other workspaces.
+     */
     public record Frame(LevelEditorController controller, Consumer<Action> dispatch,
-                        List<EditorCommandPalette.HostCommand> commands,
+                        List<EditorCommandPalette.HostCommand> projects, List<EditorCommandPalette.HostCommand> playtests,
+                        List<EditorCommandPalette.HostCommand> workspaces,
                         int gameX, int gameY, int gameWidth, int gameHeight, int gameScale) {
     }
 
@@ -48,15 +58,16 @@ public final class EditorChromeShell implements AutoCloseable {
     public record Area(float x, float y, float width, float height) {
     }
 
-    private static final float TOOLBAR_HEIGHT = 46f;
+    private static final float TOOLBAR_PADDING = 8f, TOOLBAR_ROW = 30f;
     private static final float STATUS_HEIGHT = 28f;
-    private static final String LIBRARY = "Library";
-    private static final String INSPECTOR = "Inspector";
+    private static final String LIBRARY = "library", INSPECTOR = "inspector";
     private static final int FIXED_WINDOW = ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoMove
             | ImGuiWindowFlags.NoDocking | ImGuiWindowFlags.NoSavedSettings
             | ImGuiWindowFlags.NoBringToFrontOnFocus | ImGuiWindowFlags.NoNavFocus;
 
     private final EditorChromeHost host;
+    private Ui ui;
+    private float toolbarHeight = 46f;
     private final EditorTileAtlas atlas = new EditorTileAtlas();
     private final EditorTileAtlas ghostAtlas = new EditorTileAtlas();
     private final com.openggf.editor.render.EditorObjectPreviewCache objectArt = new com.openggf.editor.render.EditorObjectPreviewCache();
@@ -69,6 +80,8 @@ public final class EditorChromeShell implements AutoCloseable {
     private final float[] thumbnailSize = {64f};
     private java.util.function.Consumer<Runnable> edits = Runnable::run;
     public void setEditDispatcher(java.util.function.Consumer<Runnable> dispatcher) { edits = java.util.Objects.requireNonNull(dispatcher); }
+    private float toolbarRight;
+    private boolean toolbarStart;
     private boolean layoutBuilt;
     private boolean commandPaletteFocus;
     private boolean commandPaletteOpen;
@@ -81,6 +94,7 @@ public final class EditorChromeShell implements AutoCloseable {
     }
 
     public Area draw(Frame frame) {
+        ui = host.ui();
         LevelEditorController controller = frame.controller();
         MutableLevel level = controller.currentLevel();
         Integer patternRaw = controller.selectedPatternRaw();
@@ -96,11 +110,11 @@ public final class EditorChromeShell implements AutoCloseable {
             float width = viewport.getSizeX(), height = viewport.getSizeY() - menuHeight;
             drawToolbar(frame, x, y, width);
             drawStatusBar(frame, x, y + height - STATUS_HEIGHT, width);
-            drawDockspace(x, y + TOOLBAR_HEIGHT, width, height - TOOLBAR_HEIGHT - STATUS_HEIGHT);
+            drawDockspace(x, y + toolbarHeight, width, height - toolbarHeight - STATUS_HEIGHT);
             drawLibrary(frame, level);
             drawInspector(frame, level);
-            canvas = new Area(libraryRight, y + TOOLBAR_HEIGHT, Math.max(1, inspectorLeft - libraryRight),
-                    height - TOOLBAR_HEIGHT - STATUS_HEIGHT);
+            canvas = new Area(libraryRight, y + toolbarHeight, Math.max(1, inspectorLeft - libraryRight),
+                    height - toolbarHeight - STATUS_HEIGHT);
             drawCanvasFrame(frame);
             drawCommandPalette(frame);
         } finally {
@@ -116,63 +130,71 @@ public final class EditorChromeShell implements AutoCloseable {
         float height = 0;
         if (ImGui.beginMainMenuBar()) {
             height = ImGui.getWindowHeight();
-            if (ImGui.beginMenu("File")) {
-                if (ImGui.menuItem(EditorIcons.SAVE + "  Save", "Ctrl+S")) frame.dispatch().accept(Action.SAVE);
-                if (ImGui.menuItem(EditorIcons.DOWNLOAD + "  Export level", "Ctrl+Shift+E")) frame.dispatch().accept(Action.EXPORT);
+            if (ui.beginMenu(text("editor.stageplay_menu_presentation.file_1axlo"))) {
+                action(frame, EditorIcons.SAVE, Action.SAVE, true);
+                action(frame, EditorIcons.DOWNLOAD, Action.EXPORT, true);
                 ImGui.separator();
-                for (var command : frame.commands()) {
-                    if (isPlaytest(command.label())) continue;
-                    if (ImGui.menuItem(command.label())) command.action().run();
-                }
+                for (var command : frame.projects()) if (ui.menuItem(command.label(), command.shortcut())) command.action().run();
                 ImGui.endMenu();
             }
-            if (ImGui.beginMenu("Edit")) {
-                if (ImGui.menuItem(EditorIcons.UNDO + "  Undo", "Ctrl+Z", false, controller.hasUndoHistory()))
-                    frame.dispatch().accept(Action.UNDO);
-                if (ImGui.menuItem(EditorIcons.REDO + "  Redo", "Ctrl+Y")) frame.dispatch().accept(Action.REDO);
+            if (ui.beginMenu(text("editor.menu.group.edit"))) {
+                action(frame, EditorIcons.UNDO, Action.UNDO, controller.hasUndoHistory());
+                action(frame, EditorIcons.REDO, Action.REDO, true);
                 ImGui.separator();
-                if (ImGui.menuItem(EditorIcons.PIPETTE + "  Pick at cursor", "E")) frame.dispatch().accept(Action.PERFORM_EYEDROP);
-                if (ImGui.menuItem(EditorIcons.ERASER + "  Erase selection", "Del")) frame.dispatch().accept(Action.ERASE_SELECTION);
+                action(frame, EditorIcons.PIPETTE, Action.PERFORM_EYEDROP, true);
+                action(frame, EditorIcons.ERASER, Action.ERASE_SELECTION, true);
                 ImGui.separator();
-                if (ImGui.menuItem(EditorIcons.SEARCH + "  Command palette", "F1")) openCommandPalette();
+                if (ui.menuItem(EditorIcons.SEARCH, text("editor.menu.main.all_commands"), "F1")) openCommandPalette();
                 ImGui.endMenu();
             }
-            if (ImGui.beginMenu("View")) {
-                if (ImGui.menuItem("Collision overlay", "C", controller.isCollisionOverlayEnabled()))
+            if (ui.beginMenu(text("editor.menu.group.view"))) {
+                if (ui.menuItem("", label(Action.TOGGLE_COLLISION_OVERLAY), "C", controller.isCollisionOverlayEnabled(), true))
                     frame.dispatch().accept(Action.TOGGLE_COLLISION_OVERLAY);
-                if (ImGui.menuItem("Collision path B", "P", controller.collisionPath() == EditorCollisionPath.SECONDARY))
+                if (ui.menuItem("", text("editor.desktop.collision_path_b"), "P", controller.collisionPath() == EditorCollisionPath.SECONDARY, true))
                     frame.dispatch().accept(Action.TOGGLE_COLLISION_PATH);
                 ImGui.separator();
-                if (ImGui.menuItem("Foreground layer", "L", controller.activeLayer() == 0) && controller.activeLayer() != 0)
+                if (ui.menuItem("", text("editor.desktop.foreground_layer"), "L", controller.activeLayer() == 0, true) && controller.activeLayer() != 0)
                     frame.dispatch().accept(Action.TOGGLE_LAYER);
-                if (ImGui.menuItem("Background layer", "L", controller.activeLayer() != 0) && controller.activeLayer() == 0)
+                if (ui.menuItem("", text("editor.desktop.background_layer"), "L", controller.activeLayer() != 0, true) && controller.activeLayer() == 0)
                     frame.dispatch().accept(Action.TOGGLE_LAYER);
                 ImGui.separator();
-                if (ImGui.menuItem("Reset panel layout")) layoutBuilt = false;
+                if (ui.menuItem(text("editor.desktop.reset_layout"), "")) layoutBuilt = false;
                 ImGui.endMenu();
             }
-            if (ImGui.beginMenu("Play")) {
-                for (var command : frame.commands()) {
-                    if (isPlaytest(command.label()) && ImGui.menuItem(EditorIcons.PLAY + "  " + command.label()))
-                        command.action().run();
-                }
+            if (!frame.workspaces().isEmpty() && ui.beginMenu(text("editor.desktop.workspaces"))) {
+                for (var command : frame.workspaces()) if (ui.menuItem(command.label(), command.shortcut())) command.action().run();
                 ImGui.endMenu();
             }
-            String state = controller.isModified() ? "Unsaved changes" : "Saved";
-            float stateWidth = ImGui.calcTextSizeX(state) + 26;
-            ImGui.setCursorPosX(ImGui.getWindowWidth() - stateWidth - 12);
+            if (ui.beginMenu(text("editor.editor_hud.playtest_w5m8km"))) {
+                for (var command : frame.playtests())
+                    if (ui.menuItem(EditorIcons.PLAY, command.label(), command.shortcut())) command.action().run();
+                ImGui.endMenu();
+            }
+            String state = controller.isModified() ? text("menu.mods.merge.unsaved_changes") : text("editor.editor_hud_painter.saved_1bfcyv");
+            ImGui.setCursorPosX(Math.max(ImGui.getCursorPosX(), ImGui.getWindowWidth() - ui.width(state) - 38));
             ImGui.textColored(controller.isModified() ? EditorChromeTheme.UNSAVED : EditorChromeTheme.SAVED,
                     controller.isModified() ? EditorIcons.CIRCLE_DOT : EditorIcons.CIRCLE_CHECK);
             ImGui.sameLine();
-            ImGui.textDisabled(state);
+            ui.dim(state);
             ImGui.endMainMenuBar();
         }
         return height;
     }
 
-    private static boolean isPlaytest(String label) {
-        String lower = label.toLowerCase(Locale.ROOT);
-        return lower.startsWith("playtest") || lower.startsWith("fresh start");
+    /** What the engine calls an action, in the language on screen. */
+    private static String label(Action action) { return EditorCommandPalette.descriptor(action).label(); }
+
+    private void action(Frame frame, String icon, Action action, boolean enabled) {
+        if (ui.menuItem(icon, label(action), EditorCommandPalette.descriptor(action).shortcut(), false, enabled))
+            frame.dispatch().accept(action);
+    }
+
+    /** The action's name, with its key when it has one. */
+    private static String withKey(Action action) { return withKey(label(action), EditorCommandPalette.descriptor(action).shortcut()); }
+    private static String withKey(String label, String key) { return key.isEmpty() ? label : label + "  (" + key + ")"; }
+
+    private void flowAction(Frame frame, Action action) {
+        if (ui.flowButton(withKey(action))) frame.dispatch().accept(action);
     }
 
     // ---------------------------------------------------------------- toolbar
@@ -180,52 +202,83 @@ public final class EditorChromeShell implements AutoCloseable {
     private void drawToolbar(Frame frame, float x, float y, float width) {
         LevelEditorController controller = frame.controller();
         ImGui.setNextWindowPos(x, y);
-        ImGui.setNextWindowSize(width, TOOLBAR_HEIGHT);
-        ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 12, 8);
+        ImGui.setNextWindowSize(width, toolbarHeight);
+        ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 12, TOOLBAR_PADDING);
         ImGui.pushStyleColor(ImGuiCol.WindowBg, EditorChromeTheme.rgba(0x12141A, 1f));
         if (ImGui.begin("##toolbar", FIXED_WINDOW)) {
-            breadcrumb(frame);
-            toolbarDivider();
-            ImGui.textDisabled("Mode");
-            ImGui.sameLine();
-            segment("Terrain", controller.spawnEditMode() == EditorSpawnEditMode.TILES,
-                    () -> controller.setSpawnEditMode(EditorSpawnEditMode.TILES));
-            segment("Objects", controller.spawnEditMode() == EditorSpawnEditMode.OBJECTS,
-                    () -> controller.setSpawnEditMode(EditorSpawnEditMode.OBJECTS));
-            segment("Rings", controller.spawnEditMode() == EditorSpawnEditMode.RINGS,
-                    () -> controller.setSpawnEditMode(EditorSpawnEditMode.RINGS));
-            toolbarDivider();
-            ImGui.textDisabled("Layer");
-            ImGui.sameLine();
-            segment("FG", controller.activeLayer() == 0, () -> { if (controller.activeLayer() != 0) frame.dispatch().accept(Action.TOGGLE_LAYER); });
-            segment("BG", controller.activeLayer() != 0, () -> { if (controller.activeLayer() == 0) frame.dispatch().accept(Action.TOGGLE_LAYER); });
-            toolbarDivider();
-            segment((controller.isCollisionOverlayEnabled() ? EditorIcons.EYE : EditorIcons.EYE_OFF) + " Collision",
-                    controller.isCollisionOverlayEnabled(), () -> frame.dispatch().accept(Action.TOGGLE_COLLISION_OVERLAY));
-            segment("Path " + (controller.collisionPath() == EditorCollisionPath.PRIMARY ? "A" : "B"), false,
-                    () -> frame.dispatch().accept(Action.TOGGLE_COLLISION_PATH));
-
+            ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, 8, TOOLBAR_ROW - ImGui.getFrameHeight());
+            String playtest = text("editor.editor_hud.playtest_w5m8km");
+            float side = ImGui.getFrameHeight(), buttons = 3 * (side + 6) + 4 + ui.buttonWidth(EditorIcons.PLAY, playtest);
             float right = ImGui.getWindowWidth() - 12;
-            float buttons = 3 * (ImGui.getFrameHeight() + 6) + ImGui.calcTextSizeX(EditorIcons.PLAY + "  Playtest") + 24;
-            ImGui.sameLine(right - buttons);
+            // The buttons keep the right end of the first row; the groups wrap in front of them.
+            ImGui.setCursorPos(right - buttons, TOOLBAR_PADDING);
             ImGui.beginDisabled(!controller.hasUndoHistory());
-            if (iconButton(EditorIcons.UNDO, "Undo (Ctrl+Z)")) frame.dispatch().accept(Action.UNDO);
+            if (iconButton(EditorIcons.UNDO, withKey(Action.UNDO))) frame.dispatch().accept(Action.UNDO);
             ImGui.endDisabled();
             ImGui.sameLine(0, 6);
-            if (iconButton(EditorIcons.REDO, "Redo (Ctrl+Y)")) frame.dispatch().accept(Action.REDO);
+            if (iconButton(EditorIcons.REDO, withKey(Action.REDO))) frame.dispatch().accept(Action.REDO);
             ImGui.sameLine(0, 6);
-            if (iconButton(EditorIcons.SAVE, "Save (Ctrl+S)")) frame.dispatch().accept(Action.SAVE);
+            if (iconButton(EditorIcons.SAVE, withKey(Action.SAVE))) frame.dispatch().accept(Action.SAVE);
             ImGui.sameLine(0, 10);
-            ImGui.pushStyleColor(ImGuiCol.Button, EditorChromeTheme.ACCENT);
-            ImGui.pushStyleColor(ImGuiCol.ButtonHovered, EditorChromeTheme.rgba(0x6AAEFF, 1f));
-            ImGui.pushStyleColor(ImGuiCol.ButtonActive, EditorChromeTheme.rgba(0x3A86EB, 1f));
-            ImGui.pushStyleColor(ImGuiCol.Text, EditorChromeTheme.rgba(0x0B1220, 1f));
-            if (ImGui.button(EditorIcons.PLAY + "  Playtest")) runCommand(frame, "Playtest from cursor");
+            primary();
+            boolean play = ui.button(EditorIcons.PLAY, playtest, 0);
             ImGui.popStyleColor(4);
+            if (!frame.playtests().isEmpty()) {
+                ui.tooltip(frame.playtests().getFirst().label());
+                if (play) frame.playtests().getFirst().action().run();
+            }
+
+            ImGui.setCursorPos(12, TOOLBAR_PADDING);
+            toolbarRight = ImGui.getWindowPosX() + right - buttons - 14;
+            toolbarStart = true;
+            breadcrumb(frame);
+            var mode = controller.spawnEditMode();
+            String terrain = text("editor.editor_hud.terrain_3zm3o5"), objects = text("editor.editor_hud.objects_2z9is"), rings = text("editor.editor_hud.rings_1b0ieb");
+            group(text("editor.editor_hud.mode_1firn"), terrain, objects, rings);
+            segment(terrain, mode == EditorSpawnEditMode.TILES, () -> controller.setSpawnEditMode(EditorSpawnEditMode.TILES));
+            segment(objects, mode == EditorSpawnEditMode.OBJECTS, () -> controller.setSpawnEditMode(EditorSpawnEditMode.OBJECTS));
+            segment(rings, mode == EditorSpawnEditMode.RINGS, () -> controller.setSpawnEditMode(EditorSpawnEditMode.RINGS));
+            String front = text("editor.editor_hud_painter.fg_1q9"), back = text("editor.editor_hud_painter.bg_1mt");
+            group(text("editor.editor_hud.layer_17kv1t"), front, back);
+            segment(front, controller.activeLayer() == 0, () -> { if (controller.activeLayer() != 0) frame.dispatch().accept(Action.TOGGLE_LAYER); });
+            segment(back, controller.activeLayer() != 0, () -> { if (controller.activeLayer() == 0) frame.dispatch().accept(Action.TOGGLE_LAYER); });
+            String collision = text("editor.editor_hud.collision_1scywwi");
+            String path = text("editor.editor_hud.path_1h5qd") + (controller.collisionPath() == EditorCollisionPath.PRIMARY ? " A" : " B");
+            group("", EditorIcons.EYE + "  " + collision, path);
+            segment(controller.isCollisionOverlayEnabled() ? EditorIcons.EYE : EditorIcons.EYE_OFF, collision,
+                    controller.isCollisionOverlayEnabled(), () -> frame.dispatch().accept(Action.TOGGLE_COLLISION_OVERLAY));
+            segment(path, false, () -> frame.dispatch().accept(Action.TOGGLE_COLLISION_PATH));
+            // The next frame makes room for as many rows as the words of this language took.
+            toolbarHeight = ImGui.getItemRectMaxY() - ImGui.getWindowPosY() + TOOLBAR_PADDING;
+            ImGui.popStyleVar();
         }
         ImGui.end();
         ImGui.popStyleColor();
         ImGui.popStyleVar();
+    }
+
+    /** Colours of the one button that matters most; pop four. */
+    static void primary() {
+        ImGui.pushStyleColor(ImGuiCol.Button, EditorChromeTheme.ACCENT);
+        ImGui.pushStyleColor(ImGuiCol.ButtonHovered, EditorChromeTheme.rgba(0x6AAEFF, 1f));
+        ImGui.pushStyleColor(ImGuiCol.ButtonActive, EditorChromeTheme.rgba(0x3A86EB, 1f));
+        ImGui.pushStyleColor(ImGuiCol.Text, EditorChromeTheme.rgba(0x0B1220, 1f));
+    }
+
+    /** Starts a group of toolbar buttons: after a divider on this row, or on a new one when it is too wide. */
+    private void group(String caption, String... labels) {
+        float width = caption.isEmpty() ? 0 : ui.width(caption) + 8;
+        for (String label : labels) width += ui.buttonWidth(label) + 4;
+        if (ImGui.getItemRectMaxX() + 29 + width <= toolbarRight) toolbarDivider();
+        else {
+            ImGui.setCursorPosX(12);
+            ImGui.alignTextToFramePadding();
+            ImGui.dummy(0, ImGui.getFrameHeight());
+            ImGui.sameLine(0, 0);
+        }
+        if (caption.isEmpty()) return;
+        ui.dim(caption);
+        ImGui.sameLine();
     }
 
     private void breadcrumb(Frame frame) {
@@ -233,29 +286,32 @@ public final class EditorChromeShell implements AutoCloseable {
         EditorHierarchyDepth depth = controller.depth();
         Integer block = controller.selection().selectedBlock();
         Integer chunk = controller.selection().selectedChunk();
-        ImGui.alignTextToFramePadding();
-        crumb(EditorIcons.MAP + " World", depth == EditorHierarchyDepth.WORLD, () -> {
+        crumb(EditorIcons.MAP, text("editor.editor_hud_painter.world_1dvecy"), depth == EditorHierarchyDepth.WORLD, () -> {
             // Dispatched actions run at the next editor tick, so queue one step per level.
             for (int level = controller.depth().ordinal(); level > 0; level--) frame.dispatch().accept(Action.ASCEND);
         });
         if (depth != EditorHierarchyDepth.WORLD) {
             separatorChevron();
-            crumb(EditorIcons.BOX + " Block " + hex(block), depth == EditorHierarchyDepth.BLOCK, () -> {
+            crumb(EditorIcons.BOX, block(block), depth == EditorHierarchyDepth.BLOCK, () -> {
                 if (controller.depth() == EditorHierarchyDepth.CHUNK) frame.dispatch().accept(Action.ASCEND);
             });
         }
         if (depth == EditorHierarchyDepth.CHUNK) {
             separatorChevron();
-            crumb(EditorIcons.GRID_2X2 + " Chunk " + hex(chunk), true, () -> { });
+            crumb(EditorIcons.GRID_2X2, chunk(chunk), true, () -> { });
         }
     }
 
-    private static void crumb(String label, boolean current, Runnable action) {
-        ImGui.sameLine();
+    private static String block(Integer index) { return text("editor.editor_hud_painter.block_qem7ee", Map.of("value0", hex(index))); }
+    private static String chunk(Integer index) { return text("editor.editor_hud_painter.chunk_7hhbti", Map.of("value0", hex(index))); }
+    private static String pattern(Integer index) { return text("editor.editor_hud_painter.pattern_1ia19oz", Map.of("value0", hex(index))); }
+
+    private void crumb(String icon, String label, boolean current, Runnable action) {
+        if (toolbarStart) toolbarStart = false; else ImGui.sameLine();
         ImGui.pushStyleColor(ImGuiCol.Button, 0);
         if (current) ImGui.pushStyleColor(ImGuiCol.Text, EditorChromeTheme.rgba(0xFFFFFF, 1f));
         else ImGui.pushStyleColor(ImGuiCol.Text, EditorChromeTheme.TEXT_DIM);
-        if (ImGui.button(label) && !current) action.run();
+        if (ui.button(icon, label, 0) && !current) action.run();
         ImGui.popStyleColor(2);
     }
 
@@ -274,7 +330,9 @@ public final class EditorChromeShell implements AutoCloseable {
         ImGui.alignTextToFramePadding();
     }
 
-    private static void segment(String label, boolean active, Runnable action) {
+    private void segment(String label, boolean active, Runnable action) { segment("", label, active, action); }
+
+    private void segment(String icon, String label, boolean active, Runnable action) {
         ImGui.sameLine(0, 4);
         if (active) {
             ImGui.pushStyleColor(ImGuiCol.Button, EditorChromeTheme.rgba(0x4C9AFF, 0.22f));
@@ -283,23 +341,14 @@ public final class EditorChromeShell implements AutoCloseable {
             ImGui.pushStyleColor(ImGuiCol.Button, EditorChromeTheme.rgba(0x232731, 1f));
             ImGui.pushStyleColor(ImGuiCol.Text, EditorChromeTheme.rgba(0xC4CAD6, 1f));
         }
-        if (ImGui.button(label)) action.run();
+        if (ui.button(icon, label, 0)) action.run();
         ImGui.popStyleColor(2);
     }
 
-    private static boolean iconButton(String icon, String tooltip) {
+    private boolean iconButton(String icon, String tooltip) {
         boolean pressed = ImGui.button(icon, ImGui.getFrameHeight(), ImGui.getFrameHeight());
-        if (ImGui.isItemHovered()) ImGui.setTooltip(tooltip);
+        ui.tooltip(tooltip);
         return pressed;
-    }
-
-    private static void runCommand(Frame frame, String label) {
-        for (var command : frame.commands()) {
-            if (command.label().equalsIgnoreCase(label)) {
-                command.action().run();
-                return;
-            }
-        }
     }
 
     // ---------------------------------------------------------------- dockspace
@@ -319,8 +368,8 @@ public final class EditorChromeShell implements AutoCloseable {
             imgui.internal.ImGui.dockBuilderSplitNode(dockId, ImGuiDir.Left, Math.min(0.3f, 330f / width), left, rest);
             imgui.internal.ImGui.dockBuilderSplitNode(rest.get(), ImGuiDir.Right,
                     Math.min(0.35f, 340f / Math.max(1f, width - 330f)), right, center);
-            imgui.internal.ImGui.dockBuilderDockWindow(LIBRARY, left.get());
-            imgui.internal.ImGui.dockBuilderDockWindow(INSPECTOR, right.get());
+            imgui.internal.ImGui.dockBuilderDockWindow("###" + LIBRARY, left.get());
+            imgui.internal.ImGui.dockBuilderDockWindow("###" + INSPECTOR, right.get());
             imgui.internal.ImGui.dockBuilderFinish(dockId);
             layoutBuilt = true;
         }
@@ -343,12 +392,12 @@ public final class EditorChromeShell implements AutoCloseable {
         draw.addRect(gx - 1, gy - 1, gx + gw + 1, gy + gh + 1, EditorChromeTheme.GRID_LINE);
         LevelEditorController controller = frame.controller();
         String caption = switch (controller.depth()) {
-            case WORLD -> "World";
-            case BLOCK -> "World  /  Block " + hex(controller.selection().selectedBlock());
-            case CHUNK -> "World  /  Block " + hex(controller.selection().selectedBlock())
-                    + "  /  Chunk " + hex(controller.selection().selectedChunk());
-        } + "      " + controller.canvasView().zoom() + "x zoom · Scroll to zoom · Middle-drag to pan";
-        draw.addText(gx, gy + gh + 6, EditorChromeTheme.TEXT_DIM, caption);
+            case WORLD -> text("editor.editor_hud_painter.world_1dvecy");
+            case BLOCK -> block(controller.selection().selectedBlock());
+            case CHUNK -> block(controller.selection().selectedBlock()) + "  /  " + chunk(controller.selection().selectedChunk());
+        };
+        ui.at(draw, gx, gy + gh + 6, gw, EditorChromeTheme.TEXT_DIM, caption + "      "
+                + text("editor.desktop.zoom_hint", Map.of("zoom", String.valueOf(controller.canvasView().zoom()))));
         drawPlacementScene(frame, draw);
         drawRegionGhost(frame, draw);
     }
@@ -370,14 +419,13 @@ public final class EditorChromeShell implements AutoCloseable {
                     else draw.addRect(x, y, x + w, y + h, EditorChromeTheme.rgba(color, alpha), 3, 0, 1.5f);
                 }
                 public void chip(String label, float x, float y, int color, float alpha) {
-                    String text = label.length() > 24 ? label.substring(0, 21) + "…" : label;
-                    float w = Math.min(frame.gameWidth() - 8, ImGui.calcTextSizeX(text) + 28);
+                    float w = Math.min(frame.gameWidth() - 8, Math.min(180, ui.width(label)) + 28);
                     x = Math.clamp(x, frame.gameX() + 3, frame.gameX() + frame.gameWidth() - w - 3);
                     y = Math.clamp(y, frame.gameY() + 3, frame.gameY() + frame.gameHeight() - 25);
                     draw.addRectFilled(x, y, x + w, y + 22, EditorChromeTheme.rgba(0x101927, .92f * alpha), 4);
                     draw.addRect(x, y, x + w, y + 22, EditorChromeTheme.rgba(color, .7f * alpha), 4);
                     draw.addCircleFilled(x + 9, y + 11, 3, EditorChromeTheme.rgba(color, alpha));
-                    draw.addText(x + 18, y + 4, EditorChromeTheme.rgba(0xe3ebf5, alpha), text);
+                    ui.at(draw, x + 18, y + 4, w - 24, EditorChromeTheme.rgba(0xe3ebf5, alpha), label);
                 }
             }, frame.gameX(), frame.gameY(), frame.gameWidth(), frame.gameHeight(), unit,
                     editor.getCamera().getXCopy(), editor.getCamera().getYCopy());
@@ -425,7 +473,7 @@ public final class EditorChromeShell implements AutoCloseable {
                     float x = frame.gameX() + (ring.x() - cameraX) * unit, y = frame.gameY() + (ring.y() - cameraY) * unit;
                     draw.addCircle(x, y, 4, EditorChromeTheme.SELECTION);
                 }
-            } catch (IllegalArgumentException invalid) { draw.addText(frame.gameX() + 8, frame.gameY() + 8, EditorChromeTheme.SELECTION, "Invalid paste destination"); }
+            } catch (IllegalArgumentException invalid) { ui.at(draw, frame.gameX() + 8, frame.gameY() + 8, frame.gameWidth() - 16, EditorChromeTheme.SELECTION, text("editor.desktop.cannot_paste_here")); }
         } finally { draw.popClipRect(); }
     }
 
@@ -434,14 +482,14 @@ public final class EditorChromeShell implements AutoCloseable {
     private void drawLibrary(Frame frame, MutableLevel level) {
         LevelEditorController controller = frame.controller();
         ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 12, 12);
-        if (ImGui.begin(LIBRARY)) {
+        if (ui.beginPanel(text("editor.editor_hud.library_ua1q57"), LIBRARY)) {
             libraryRight = ImGui.getWindowPosX() + ImGui.getWindowWidth();
             if (level == null) {
-                ImGui.textDisabled("No level loaded");
+                ui.dimParagraph(text("editor.desktop.no_level"));
             } else if (controller.spawnEditMode() == EditorSpawnEditMode.OBJECTS && controller.objectPaletteOrNull() != null) {
                 drawObjectLibrary(controller);
             } else if (controller.spawnEditMode() == EditorSpawnEditMode.RINGS) {
-                ImGui.textWrapped("Rings need no library. Click the level to place a ring; Delete removes the ring under the cursor.");
+                ui.paragraph(text("editor.desktop.rings_help"));
             } else {
                 drawTileLibrary(frame, level);
             }
@@ -464,33 +512,29 @@ public final class EditorChromeShell implements AutoCloseable {
             case PATTERN -> controller.selectedPatternRaw() == null ? null : controller.selectedPatternRaw() & 0x7FF;
         };
         String title = switch (kind) {
-            case BLOCK -> "Blocks";
-            case CHUNK -> "Chunks";
-            case PATTERN -> "Patterns";
+            case BLOCK -> text("editor.editor_hud_painter.blocks_wydtpi");
+            case CHUNK -> text("editor.editor_hud_painter.chunks_xdcbt2");
+            case PATTERN -> text("editor.editor_hud_painter.patterns_lobrb7");
         };
-        String unit = switch (kind) {
-            case BLOCK -> level.getBlockPixelSize() + " px";
-            case CHUNK -> "16 px";
-            case PATTERN -> "8 px";
+        int pixels = switch (kind) {
+            case BLOCK -> level.getBlockPixelSize();
+            case CHUNK -> 16;
+            case PATTERN -> 8;
         };
 
-        ImGui.pushFont(host.titleFont(), EditorChromeHost.TITLE_SIZE);
-        ImGui.text(title);
-        ImGui.popFont();
-        ImGui.sameLine();
-        ImGui.alignTextToFramePadding();
-        ImGui.textDisabled(count + " · " + unit);
+        ui.title(title);
+        ui.dimParagraph(count + " · " + pixels(pixels));
 
         ImGui.setNextItemWidth(-1);
-        ImGui.inputTextWithHint("##libraryFilter", EditorIcons.SEARCH + "  Filter by number (hex)", filter);
+        ui.search("##libraryFilter", filter, text("editor.desktop.filter_number"), 0);
         float min = kind == EditorTileAtlas.Kind.BLOCK ? 40 : 24;
         float max = kind == EditorTileAtlas.Kind.BLOCK ? 160 : 96;
         thumbnailSize[0] = Math.max(min, Math.min(max, thumbnailSize[0]));
         ImGui.alignTextToFramePadding();
-        ImGui.textDisabled("Size");
+        ui.dim(text("editor.desktop.thumbnail_size"));
         ImGui.sameLine();
         ImGui.setNextItemWidth(-1);
-        ImGui.sliderFloat("##thumb", thumbnailSize, min, max, "%.0f px");
+        ui.slider("##thumb", thumbnailSize, min, max, EditorChromeShell::pixels);
         if (kind == EditorTileAtlas.Kind.PATTERN) paletteLinePicker(level);
         ImGui.spacing();
 
@@ -528,12 +572,12 @@ public final class EditorChromeShell implements AutoCloseable {
             if (hovered) libraryTooltip(kind, index, level);
             if (ImGui.isItemClicked(ImGuiMouseButton.Left)) selectLibrary(controller, kind, index);
         }
-        if (shown == 0) ImGui.textDisabled("Nothing matches \"" + filter.get() + "\"");
+        if (shown == 0) ui.dimParagraph(text("editor.desktop.nothing_matches", Map.of("text", filter.get())));
         ImGui.endChild();
     }
 
     private void paletteLinePicker(MutableLevel level) {
-        ImGui.textDisabled("Preview palette");
+        ui.dim(text("editor.desktop.preview_palette"));
         for (int line = 0; line < Math.min(4, level.getPaletteCount()); line++) {
             ImGui.sameLine(0, line == 0 ? 8 : 4);
             boolean active = line == patternPaletteLine;
@@ -548,7 +592,7 @@ public final class EditorChromeShell implements AutoCloseable {
             }
             draw.addRect(x, y + 2, x + w, y + size - 2, active ? EditorChromeTheme.SELECTION : EditorChromeTheme.GRID_LINE,
                     3, 0, active ? 2 : 1);
-            if (ImGui.isItemHovered()) ImGui.setTooltip("Palette line " + line);
+            if (ImGui.isItemHovered()) ui.tooltip(text("editor.desktop.palette_line", Map.of("line", String.valueOf(line))));
         }
     }
 
@@ -565,13 +609,16 @@ public final class EditorChromeShell implements AutoCloseable {
             ImGui.getWindowDrawList().addRectFilled(x, y, x + size, y + size, EditorChromeTheme.CELL_BG, 4);
             ImGui.image(texture.texture(), size, size, texture.u0(), texture.v0(), texture.u1(), texture.v1());
         }
-        String name = switch (kind) {
-            case BLOCK -> "Block";
-            case CHUNK -> "Chunk";
-            case PATTERN -> "Pattern";
-        };
-        ImGui.text(name + " $" + Integer.toHexString(index).toUpperCase(Locale.ROOT) + "  (" + index + ")");
-        ImGui.textDisabled("Click to use as the " + name.toLowerCase(Locale.ROOT) + " brush");
+        ui.label(switch (kind) {
+            case BLOCK -> block(index);
+            case CHUNK -> chunk(index);
+            case PATTERN -> pattern(index);
+        } + "  (" + index + ")");
+        ui.dim(switch (kind) {
+            case BLOCK -> text("editor.desktop.use_block_brush");
+            case CHUNK -> text("editor.desktop.use_chunk_brush");
+            case PATTERN -> text("editor.desktop.use_pattern_brush");
+        });
         ImGui.endTooltip();
     }
 
@@ -585,14 +632,12 @@ public final class EditorChromeShell implements AutoCloseable {
 
     private void drawObjectLibrary(LevelEditorController controller) {
         EditorStockObjectPalette palette = controller.objectPalette();
-        ImGui.pushFont(host.titleFont(), EditorChromeHost.TITLE_SIZE);
-        ImGui.text("Objects");
-        ImGui.popFont();
-        ImGui.textDisabled("ROM art · current level palette");
+        ui.title(text("editor.editor_hud.objects_2z9is"));
+        ui.dimParagraph(text("editor.desktop.object_art"));
         ImGui.setNextItemWidth(-1);
-        ImGui.inputTextWithHint("##objectFilter", EditorIcons.SEARCH + "  Find an object…", filter);
-        if (ImGui.checkbox("All / internal IDs", showInternalObjects)) showInternalObjects = !showInternalObjects;
-        if (ImGui.isItemHovered()) ImGui.setTooltip("Include unsupported, system and other-zone objects. Current-level art is shown when available.");
+        ui.search("##objectFilter", filter, text("editor.desktop.find_object"), 0);
+        if (ui.checkbox(text("editor.desktop.show_internal"), showInternalObjects)) showInternalObjects = !showInternalObjects;
+        ui.tooltip(text("editor.desktop.show_internal_help"));
         String query = filter.get().trim().toLowerCase(Locale.ROOT);
         ImGui.spacing();
         ImGui.beginChild("##objects", 0, 0, false);
@@ -601,10 +646,11 @@ public final class EditorChromeShell implements AutoCloseable {
         for (var entry : palette.entries()) {
             boolean available = objectArt.available(entry);
             if (!showInternalObjects && (!controller.isPlaceableObject(entry) || entry.objectKey() == null && !available)) continue;
-            if (!query.isEmpty() && !entry.label().toLowerCase(Locale.ROOT).contains(query)) continue;
+            if (!query.isEmpty() && !entry.label().toLowerCase(Locale.ROOT).contains(query)
+                    && !CanvasText.objectName(entry).toLowerCase(UiMessages.locale()).contains(query)) continue;
             boolean selected = entry.objectKey() != null ? entry.objectKey().equals(palette.selectedObjectKey())
                     : !palette.selectedIsKeyed() && entry.stockObjectId() == palette.selectedObjectId();
-            String id = entry.stockObjectId() != null ? String.format("$%02X", entry.stockObjectId()) : "Gizmo";
+            String id = entry.stockObjectId() != null ? String.format("$%02X", entry.stockObjectId()) : "";
             float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY(), width = ImGui.getContentRegionAvailX();
             if (ImGui.invisibleButton("##object" + entry.label(), width, 66)) {
                 if (entry.objectKey() != null) palette.setObjectKey(entry.objectKey()); else palette.setObjectId(entry.stockObjectId());
@@ -630,13 +676,13 @@ public final class EditorChromeShell implements AutoCloseable {
                 draw.addText(x + 26, y + 24, EditorChromeTheme.ACCENT,
                         entry.objectKey() == null ? EditorIcons.BOX : EditorIcons.MAP);
             }
-            String name = EditorStockObjectPalette.displayName(entry.label());
-            draw.addText(x + 66, y + 15, EditorChromeTheme.rgba(0xe5eaf4, 1), name);
-            draw.addText(x + 66, y + 36, EditorChromeTheme.TEXT_DIM, id + (sprite == null ? " · logic / marker" : " · ROM sprite"));
-            if (hover) ImGui.setTooltip(name + "\n" + (entry.objectKey() == null ? id : entry.objectKey())
-                    + "\nClick to use brush · right-click a placement to inspect");
+            String name = CanvasText.objectName(entry);
+            String detail = sprite == null ? text("editor.desktop.object_marker") : text("editor.desktop.object_picture");
+            ui.at(draw, x + 66, y + 15, width - 72, EditorChromeTheme.rgba(0xe5eaf4, 1), name);
+            ui.at(draw, x + 66, y + 36, width - 72, EditorChromeTheme.TEXT_DIM, id.isEmpty() ? detail : id + " · " + detail);
+            if (hover) ui.tooltip(name + "\n" + (entry.objectKey() == null ? id : entry.objectKey()) + "\n" + text("editor.desktop.object_tip"));
         }
-        if (shown == 0) ImGui.textWrapped("No matching objects. Clear the search or enable All / internal IDs.");
+        if (shown == 0) ui.paragraph(text("editor.desktop.no_objects"));
         revealedObjectSelection = palette.selectedLabel();
         ImGui.endChild();
     }
@@ -646,14 +692,14 @@ public final class EditorChromeShell implements AutoCloseable {
     private void drawInspector(Frame frame, MutableLevel level) {
         LevelEditorController controller = frame.controller();
         ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 14, 12);
-        boolean inspectorVisible = ImGui.begin(INSPECTOR);
+        boolean inspectorVisible = ui.beginPanel(text("editor.desktop.inspector"), INSPECTOR);
         inspectorLeft = ImGui.getWindowPosX();
         if (inspectorVisible && level != null) {
             if (controller.spawnEditMode() == EditorSpawnEditMode.OBJECTS) {
                 objectInspector(frame);
             } else if (controller.spawnEditMode() == EditorSpawnEditMode.RINGS) {
-                heading("Rings");
-                ImGui.textWrapped(controller.selectionSummary());
+                heading(text("editor.editor_hud.rings_1b0ieb"));
+                ui.paragraph(controller.selectionSummary());
             } else {
                 switch (controller.depth()) {
                     case WORLD -> worldInspector(frame, level);
@@ -668,17 +714,16 @@ public final class EditorChromeShell implements AutoCloseable {
         ImGui.popStyleVar();
     }
 
-    private void heading(String text) {
+    private void heading(String words) {
         ImGui.spacing();
-        ImGui.pushFont(host.headingFont(), EditorChromeHost.HEADING_SIZE);
-        ImGui.pushStyleColor(ImGuiCol.Text, EditorChromeTheme.TEXT_DIM);
-        ImGui.text(text.toUpperCase(Locale.ROOT));
-        ImGui.popStyleColor();
-        ImGui.popFont();
+        ui.heading(words, EditorChromeTheme.TEXT_DIM);
         float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY() - 3;
         ImGui.getWindowDrawList().addLine(x, y, x + ImGui.getContentRegionAvailX(), y, EditorChromeTheme.GRID_LINE);
         ImGui.spacing();
     }
+
+    private static String pixels(int count) { return pixels(String.valueOf(count)); }
+    private static String pixels(String count) { return text("editor.desktop.pixels", Map.of("count", count)); }
 
     private void preview(EditorTileAtlas.Kind kind, Integer index, float size) {
         float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
@@ -694,27 +739,27 @@ public final class EditorChromeShell implements AutoCloseable {
     private void levelSettings(Frame frame) {
         var workspace = frame.controller().projects();
         if (workspace == null || workspace.document() == null) return;
-        if (!ImGui.collapsingHeader("Level settings", imgui.flag.ImGuiTreeNodeFlags.DefaultOpen)) return;
+        if (!ui.collapsing(text("editor.editor_hud.level_settings_q9wkm7"), true)) return;
         var document = workspace.document();
         var settings = document.metadata().settings();
         String label = workspace.settingsRows().getFirst().value();
-        ImGui.textDisabled("Background / parallax");
+        ui.dimParagraph(text("editor.editor_project_workspace.background_axpbv2"));
         ImGui.setNextItemWidth(-1);
-        if (ImGui.beginCombo("##background", label)) {
-            if (ImGui.selectable("Flat", settings.background() == null))
+        if (ui.beginCombo("##background", label)) {
+            if (ui.selectable(text("editor.editor_project_workspace.flat_1azkp"), settings.background() == null))
                 edits.accept(() -> workspace.applySettings(document, settings.withBackground(null)));
-            for (var option : workspace.backgroundOptions()) if (ImGui.selectable(option.label(), option.source().equals(settings.background())))
+            for (var option : workspace.backgroundOptions()) if (ui.selectable(option.label(), option.source().equals(settings.background())))
                 edits.accept(() -> workspace.applySettings(document, settings.withBackground(option.source())));
             ImGui.endCombo();
         }
         if (workspace.supportsWater()) {
             boolean enabled = settings.waterHeight() != null;
-            if (ImGui.checkbox("Water enabled", enabled))
+            if (ui.checkbox(text("editor.editor_project_workspace.water_1dmhvb"), enabled))
                 edits.accept(() -> workspace.applySettings(document, settings.withWaterHeight(enabled ? null
                         : Math.clamp(document.metadata().startY() + 128, (int) Short.MIN_VALUE, (int) Short.MAX_VALUE))));
             if (enabled) {
                 ImInt height = new ImInt(settings.waterHeight());
-                ImGui.textDisabled("Water height (px)");
+                ui.dimParagraph(text("editor.editor_project_workspace.water_height_1lbg5tc"));
                 ImGui.setNextItemWidth(-1);
                 if (ImGui.inputInt("##waterHeight", height, 1, 16)) {
                     int value = height.get();
@@ -722,22 +767,22 @@ public final class EditorChromeShell implements AutoCloseable {
                 }
             }
         }
-        ImGui.textDisabled("Allowed team");
+        ui.dimParagraph(text("editor.editor_project_workspace.allowed_team_1v8wstx"));
         ImGui.setNextItemWidth(-1);
-        if (ImGui.beginCombo("##allowedTeam", com.openggf.editor.project.EditorLevelTeams.label(settings.team()))) {
+        if (ui.beginCombo("##allowedTeam", com.openggf.editor.project.EditorLevelTeams.label(settings.team()))) {
             for (var option : workspace.teamChoices())
-                if (ImGui.selectable(option.label(), java.util.Objects.equals(option.team(), settings.team())))
+                if (ui.selectable(option.label(), java.util.Objects.equals(option.team(), settings.team())))
                     edits.accept(() -> workspace.applySettings(document, settings.withTeam(option.team())));
             ImGui.endCombo();
         }
-        if (ImGui.button("Title, start and bounds...")) edits.accept(workspace::properties);
-        if (ImGui.button("Campaign levels...")) edits.accept(workspace::campaign);
-        if (ImGui.button("Import art...")) edits.accept(workspace::importArtForm);
-        ImGui.textDisabled("Playtest applies the selected environment.");
+        if (ui.button(text("editor.desktop.level_details"))) edits.accept(workspace::properties);
+        if (ui.flowButton(text("editor.editor_project_workspace.campaign_levels_jo1x7j"))) edits.accept(workspace::campaign);
+        if (ui.flowButton(text("editor.editor_project_workspace.import_art_1w396dk"))) edits.accept(workspace::importArtForm);
+        ui.dimParagraph(text("editor.desktop.playtest_uses_settings"));
     }
 
     private void paletteInspector(Frame frame, MutableLevel level) {
-        if (!ImGui.collapsingHeader("Level palette / Genesis 9-bit")) return;
+        if (!ui.collapsing(text("editor.editor_hud_painter.level_palette_genesis_9_bit_154cuof"), false)) return;
         for (int line = 0; line < 4; line++) {
             for (int color = 0; color < 16; color++) {
                 ImGui.pushID(line * 16 + color);
@@ -746,21 +791,24 @@ public final class EditorChromeShell implements AutoCloseable {
                 if (ImGui.colorButton("##color", rgb.rFloat(), rgb.gFloat(), rgb.bFloat(), 1, 0, 15, 18)) {
                     paletteEditLine = line; paletteEditColor = color;
                 }
-                if (ImGui.isItemHovered()) ImGui.setTooltip("Line " + line + " / color " + color);
+                ui.tooltip(colorName(line, color));
                 ImGui.popID();
             }
         }
         var controller = frame.controller();
-        ImGui.text("Line " + paletteEditLine + " / color " + paletteEditColor);
+        ui.label(colorName(paletteEditLine, paletteEditColor));
         if (!controller.isPaletteCellEditable(paletteEditLine, paletteEditColor)) {
-            ImGui.textDisabled("Host-owned palette cell"); return;
+            ui.dimParagraph(text("editor.desktop.color_locked")); return;
         }
         var rgb = level.getPalette(paletteEditLine).getColor(paletteEditColor);
         int[] steps = {(Byte.toUnsignedInt(rgb.r) * 7 + 127) / 255, (Byte.toUnsignedInt(rgb.g) * 7 + 127) / 255,
                 (Byte.toUnsignedInt(rgb.b) * 7 + 127) / 255};
-        String[] names = {"Red", "Green", "Blue"};
+        String[] names = {text("editor.sprite_studio.channel.red"), text("editor.sprite_studio.channel.green"), text("editor.sprite_studio.channel.blue")};
         for (int channel = 0; channel < 3; channel++) {
-            if (ImGui.beginCombo(names[channel], Integer.toString(com.openggf.editor.palette.EditorPaletteEditing.componentFromStep(steps[channel])))) {
+            ui.dim(names[channel]);
+            ImGui.sameLine(Math.max(ui.width(names[0]), Math.max(ui.width(names[1]), ui.width(names[2]))) + 26);
+            ImGui.setNextItemWidth(-1);
+            if (ui.beginCombo("##channel" + channel, Integer.toString(com.openggf.editor.palette.EditorPaletteEditing.componentFromStep(steps[channel])))) {
                 try {
                     for (int value = 0; value < 8; value++) {
                         if (ImGui.selectable(Integer.toString(com.openggf.editor.palette.EditorPaletteEditing.componentFromStep(value)), steps[channel] == value)) {
@@ -772,67 +820,68 @@ public final class EditorChromeShell implements AutoCloseable {
                 } finally { ImGui.endCombo(); }
             }
         }
-        ImGui.textDisabled("8 exact values per channel; each edit is undoable.");
+        ui.dimParagraph(text("editor.desktop.color_steps"));
+    }
+
+    private static String colorName(int line, int color) {
+        return text("editor.desktop.color_place", Map.of("line", String.valueOf(line), "color", String.valueOf(color)));
     }
 
     private void worldInspector(Frame frame, MutableLevel level) {
-        heading("Region / clipboard");
-        if (ImGui.button("Set corner / finish (F6)")) frame.dispatch().accept(Action.SELECT_REGION_CORNER);
-        ImGui.sameLine(); if (ImGui.button("Clear")) frame.dispatch().accept(Action.CLEAR_REGION);
-        if (ImGui.button("Copy")) frame.dispatch().accept(Action.COPY_REGION);
-        ImGui.sameLine(); if (ImGui.button("Cut")) frame.dispatch().accept(Action.CUT_REGION);
-        ImGui.sameLine(); if (ImGui.button("Paste preview")) frame.dispatch().accept(Action.PASTE_REGION);
-        if (ImGui.button("Delete region")) frame.dispatch().accept(Action.DELETE_REGION);
-        ImGui.sameLine(); if (ImGui.button("Fill rectangle")) frame.dispatch().accept(Action.FILL_REGION);
-        if (ImGui.button("Flood fill at cursor")) frame.dispatch().accept(Action.FLOOD_FILL);
-        ImGui.textDisabled("Shift+drag selects cells. Enter places; Esc cancels paste.");
+        heading(text("editor.menu.group.region"));
+        if (ui.button(withKey(Action.SELECT_REGION_CORNER))) frame.dispatch().accept(Action.SELECT_REGION_CORNER);
+        for (Action action : List.of(Action.CLEAR_REGION, Action.COPY_REGION, Action.CUT_REGION, Action.PASTE_REGION,
+                Action.DELETE_REGION, Action.FILL_REGION, Action.FLOOD_FILL)) flowAction(frame, action);
+        ui.dimParagraph(text("editor.desktop.region_help"));
 
         LevelEditorController controller = frame.controller();
-        heading("Block brush");
+        heading(text("editor.desktop.block_brush"));
         preview(EditorTileAtlas.Kind.BLOCK, controller.selectedBlockIndex(), 112);
         ImGui.sameLine(0, 12);
         ImGui.beginGroup();
-        ImGui.pushFont(host.titleFont(), EditorChromeHost.TITLE_SIZE);
-        ImGui.text("Block " + hex(controller.selectedBlockIndex()));
-        ImGui.popFont();
-        ImGui.textDisabled(level.getBlockPixelSize() + " x " + level.getBlockPixelSize() + " px");
-        ImGui.textDisabled("Click or drag in the level to paint");
-        ImGui.textDisabled("Right-click picks a block");
+        ui.title(block(controller.selectedBlockIndex()));
+        ui.dimParagraph(level.getBlockPixelSize() + " x " + pixels(level.getBlockPixelSize()));
+        ui.dimParagraph(text("editor.desktop.paint_help"));
         ImGui.endGroup();
 
-        heading("Cursor");
+        heading(text("menu.trace_feedback.field.cursor"));
         var cursor = controller.worldCursor();
         int blockPx = level.getBlockPixelSize();
         int mapX = Math.max(0, Math.min(level.getMap().getWidth() - 1, cursor.x() / blockPx));
         int mapY = Math.max(0, Math.min(level.getMap().getHeight() - 1, cursor.y() / blockPx));
         int under = Byte.toUnsignedInt(level.getMap().getValue(controller.activeLayer(), mapX, mapY));
         if (ImGui.beginTable("##cursor", 2)) {
-            row("Position", cursor.x() + ", " + cursor.y());
-            row("Map cell", mapX + ", " + mapY + "  of " + level.getMap().getWidth() + " x " + level.getMap().getHeight());
-            row("Layer", controller.activeLayer() == 0 ? "Foreground" : "Background");
-            row("Block here", hex(under));
+            row(text("editor.stageplay_menu_presentation.position_dfplqh"), cursor.x() + ", " + cursor.y());
+            row(text("editor.desktop.map_cell"), text("editor.desktop.map_cell_place", Map.of("x", String.valueOf(mapX), "y", String.valueOf(mapY),
+                    "width", String.valueOf(level.getMap().getWidth()), "height", String.valueOf(level.getMap().getHeight()))));
+            row(text("editor.editor_hud.layer_17kv1t"), layer(controller));
+            row(text("editor.desktop.block_here"), hex(under));
             ImGui.endTable();
         }
         preview(EditorTileAtlas.Kind.BLOCK, under, 72);
         ImGui.sameLine(0, 12);
         ImGui.beginGroup();
-        if (ImGui.button(EditorIcons.BOX + "  Edit this block", -1, 0)) {
+        if (ui.button(EditorIcons.BOX, text("editor.desktop.edit_this_block"), -1)) {
             controller.selectBlock(under);
             frame.dispatch().accept(Action.DESCEND);
         }
-        if (ImGui.button(EditorIcons.PIPETTE + "  Use as brush", -1, 0)) controller.selectBlock(under);
+        if (ui.button(EditorIcons.PIPETTE, text("editor.desktop.use_as_brush"), -1)) controller.selectBlock(under);
         ImGui.endGroup();
-        helpFooter("Enter edits the block under the cursor. L switches layer. Ctrl+Z undoes.");
+        helpFooter(text("editor.desktop.world_help"));
+    }
+
+    private static String layer(LevelEditorController controller) {
+        return controller.activeLayer() == 0 ? text("editor.desktop.foreground") : text("editor.editor_project_workspace.background_axpbv2");
     }
 
     private void blockInspector(Frame frame, MutableLevel level) {
         LevelEditorController controller = frame.controller();
         Block block = controller.selectedBlockPreview();
         if (block == null) {
-            ImGui.textDisabled("No block selected");
+            ui.dimParagraph(text("editor.desktop.no_block"));
             return;
         }
-        heading("Block " + hex(controller.selection().selectedBlock()) + " composition");
+        heading(block(controller.selection().selectedBlock()));
         int side = block.getGridSide();
         float avail = ImGui.getContentRegionAvailX();
         float cell = (float) Math.floor(Math.min(avail, 320) / side);
@@ -862,44 +911,44 @@ public final class EditorChromeShell implements AutoCloseable {
         int sx = controller.selectedBlockCellX(), sy = controller.selectedBlockCellY();
         draw.addRect(originX + sx * cell - 1, originY + sy * cell - 1, originX + (sx + 1) * cell + 1,
                 originY + (sy + 1) * cell + 1, EditorChromeTheme.SELECTION, 2, 0, 2);
-        ImGui.textDisabled("Click paints the chunk brush · right-click picks");
+        ui.dimParagraph(text("editor.desktop.paint_chunks"));
 
         ChunkDesc desc = controller.selectedBlockChunkDescriptor(sx, sy);
-        heading("Cell " + sx + ", " + sy);
+        heading(text("editor.desktop.cell", Map.of("x", String.valueOf(sx), "y", String.valueOf(sy))));
         preview(EditorTileAtlas.Kind.CHUNK, desc.getChunkIndex(), 72);
         ImGui.sameLine(0, 12);
         ImGui.beginGroup();
-        ImGui.text("Chunk " + hex(desc.getChunkIndex()));
-        if (ImGui.checkbox("Flip horizontal  (H)", desc.getHFlip())) frame.dispatch().accept(Action.TOGGLE_H_FLIP);
-        if (ImGui.checkbox("Flip vertical  (J)", desc.getVFlip())) frame.dispatch().accept(Action.TOGGLE_V_FLIP);
+        ui.label(chunk(desc.getChunkIndex()));
+        if (ui.checkbox(withKey(Action.TOGGLE_H_FLIP), desc.getHFlip())) frame.dispatch().accept(Action.TOGGLE_H_FLIP);
+        if (ui.checkbox(withKey(Action.TOGGLE_V_FLIP), desc.getVFlip())) frame.dispatch().accept(Action.TOGGLE_V_FLIP);
         ImGui.endGroup();
         if (ImGui.beginTable("##cell", 2)) {
-            row("Path A solidity", collisionLabel(desc.getPrimaryCollisionMode().name()));
-            row("Path B solidity", collisionLabel(desc.getSecondaryCollisionMode().name()));
+            row(text("editor.editor_hud_painter.solid_a_1szbld8"), collisionLabel(desc.getPrimaryCollisionMode()));
+            row(text("editor.editor_hud_painter.solid_b_1szbld9"), collisionLabel(desc.getSecondaryCollisionMode()));
             Chunk chunk = controller.selectedBlockChunkPreview(sx, sy);
-            if (chunk != null) row("Height map", hex(chunk.getSolidTileIndex()) + " / alt " + hex(chunk.getSolidTileAltIndex()));
+            if (chunk != null) row(text("editor.editor_hud.height_map_1ll9ssj"), hex(chunk.getSolidTileIndex()) + " / " + hex(chunk.getSolidTileAltIndex()));
             ImGui.endTable();
         }
-        if (ImGui.button("Cycle solidity  (V)")) frame.dispatch().accept(Action.CYCLE_COLLISION_MODE);
-        ImGui.sameLine();
+        if (ui.button(withKey(Action.CYCLE_COLLISION_MODE))) frame.dispatch().accept(Action.CYCLE_COLLISION_MODE);
+        ui.beside(2 * ui.buttonWidth(EditorIcons.MINUS) + 4);
         if (ImGui.button(EditorIcons.MINUS + "##solid")) frame.dispatch().accept(Action.DECREMENT_SOLID_TILE_INDEX);
         ImGui.sameLine(0, 4);
         if (ImGui.button(EditorIcons.PLUS + "##solid")) frame.dispatch().accept(Action.INCREMENT_SOLID_TILE_INDEX);
-        ImGui.sameLine();
-        ImGui.textDisabled("height map");
+        ui.beside(ui.width(text("editor.editor_hud.height_map_1ll9ssj")));
+        ui.dim(text("editor.editor_hud.height_map_1ll9ssj"));
         ImGui.spacing();
-        if (ImGui.button(EditorIcons.GRID_2X2 + "  Edit this chunk", -1, 0)) frame.dispatch().accept(Action.DESCEND);
-        helpFooter("Changes apply to every placement of this block. Esc returns to the level.");
+        if (ui.button(EditorIcons.GRID_2X2, text("editor.desktop.edit_this_chunk"), -1)) frame.dispatch().accept(Action.DESCEND);
+        helpFooter(text("editor.desktop.block_help"));
     }
 
     private void chunkInspector(Frame frame, MutableLevel level) {
         LevelEditorController controller = frame.controller();
         Chunk chunk = controller.selectedChunkPreview();
         if (chunk == null) {
-            ImGui.textDisabled("No chunk selected");
+            ui.dimParagraph(text("editor.desktop.no_chunk"));
             return;
         }
-        heading("Chunk " + hex(controller.selection().selectedChunk()) + " composition");
+        heading(chunk(controller.selection().selectedChunk()));
         float avail = Math.min(ImGui.getContentRegionAvailX(), 256);
         float cell = (float) Math.floor(avail / 2);
         float originX = ImGui.getCursorScreenPosX(), originY = ImGui.getCursorScreenPosY();
@@ -920,15 +969,14 @@ public final class EditorChromeShell implements AutoCloseable {
         int sx = controller.selectedChunkCellX(), sy = controller.selectedChunkCellY();
         draw.addRect(originX + sx * cell - 1, originY + sy * cell - 1, originX + (sx + 1) * cell + 1,
                 originY + (sy + 1) * cell + 1, EditorChromeTheme.SELECTION, 2, 0, 2);
-        ImGui.textDisabled("Click paints the pattern brush · right-click picks");
+        ui.dimParagraph(text("editor.desktop.paint_patterns"));
 
         PatternDesc desc = chunk.getPatternDesc(sx, sy);
-        heading("Pattern " + hex(desc.getPatternIndex()));
-        if (ImGui.checkbox("Flip horizontal  (H)", desc.getHFlip())) frame.dispatch().accept(Action.TOGGLE_H_FLIP);
-        ImGui.sameLine();
-        if (ImGui.checkbox("Flip vertical  (J)", desc.getVFlip())) frame.dispatch().accept(Action.TOGGLE_V_FLIP);
-        if (ImGui.checkbox("High priority  (T)", desc.getPriority())) frame.dispatch().accept(Action.TOGGLE_PATTERN_PRIORITY);
-        heading("Palette line  (G)");
+        heading(pattern(desc.getPatternIndex()));
+        if (ui.checkbox(withKey(Action.TOGGLE_H_FLIP), desc.getHFlip())) frame.dispatch().accept(Action.TOGGLE_H_FLIP);
+        if (ui.checkbox(withKey(Action.TOGGLE_V_FLIP), desc.getVFlip())) frame.dispatch().accept(Action.TOGGLE_V_FLIP);
+        if (ui.checkbox(withKey(text("editor.desktop.high_priority"), "T"), desc.getPriority())) frame.dispatch().accept(Action.TOGGLE_PATTERN_PRIORITY);
+        heading(withKey(text("editor.desktop.palette_lines"), "G"));
         for (int line = 0; line < Math.min(4, level.getPaletteCount()); line++) {
             boolean active = desc.getPaletteIndex() == line;
             float swatch = (float) Math.floor((ImGui.getContentRegionAvailX() - 34) / 16);
@@ -947,7 +995,7 @@ public final class EditorChromeShell implements AutoCloseable {
             if (active) draw.addRect(sxStart - 2, syStart - 2, sxStart + swatch * 16 + 1, syStart + swatch + 2,
                     EditorChromeTheme.SELECTION, 3, 0, 2);
         }
-        helpFooter("Changes apply to every block that uses this chunk. Esc returns to the block.");
+        helpFooter(text("editor.desktop.chunk_help"));
     }
 
     private void drawPattern(ImDrawList draw, MutableLevel level, PatternDesc desc, float x, float y, float size) {
@@ -986,41 +1034,41 @@ public final class EditorChromeShell implements AutoCloseable {
         LevelEditorController controller = frame.controller();
         EditorStockObjectPalette palette = controller.objectPalette();
         if (palette != null) {
-            heading("Object brush");
-            ImGui.pushFont(host.titleFont(), EditorChromeHost.TITLE_SIZE);
-            ImGui.text(palette.selectedLabel());
-            ImGui.popFont();
+            heading(text("editor.desktop.object_brush"));
+            ui.title(CanvasText.brushName(controller));
             if (ImGui.beginTable("##brush", 2)) {
-                row("Subtype", String.format("$%02X", palette.selectedSubtype()));
-                row("Flags", "F" + palette.renderFlags());
-                row("Respawn tracked", palette.respawnTracked() ? "Yes" : "No");
+                row(text("editor.editor_hud.subtype_1voaw62"), String.format("$%02X", palette.selectedSubtype()));
+                row(text("editor.desktop.flags"), "F" + palette.renderFlags());
+                row(text("editor.desktop.respawn_tracked"), palette.respawnTracked() ? text("editor.sprite_studio.value.yes") : text("editor.sprite_studio.value.no"));
                 ImGui.endTable();
             }
         }
         ObjectSpawn spawn = controller.selectedObjectSpawn();
-        heading("Selected placement");
+        heading(text("editor.desktop.selected_object"));
         if (spawn == null) {
-            ImGui.textDisabled("Right-click an object in the level to select it");
+            ui.dimParagraph(text("editor.desktop.select_object"));
         } else {
             if (ImGui.beginTable("##spawn", 2)) {
-                row("Object", spawn.objectKey() != null ? spawn.objectKey() : String.format("$%02X", spawn.objectId()));
-                row("Position", spawn.x() + ", " + spawn.y());
+                row(text("editor.editor_hud_painter.object_12ydt9b"), spawn.objectKey() != null ? spawn.objectKey() : String.format("$%02X", spawn.objectId()));
+                row(text("editor.stageplay_menu_presentation.position_dfplqh"), spawn.x() + ", " + spawn.y());
                 ImGui.endTable();
             }
             if (!controller.selectedGizmoFields().isEmpty()) gizmoInspector(controller, spawn);
             else for (var field : controller.selectedObjectProperties().editableFields()) {
+                String name = ObjectPropertyText.label(controller.selectedObjectProperties(), field);
                 int current = field.decode(spawn.subtype());
                 ImGui.pushID(field.id());
                 try {
                     if (field.kind() == com.openggf.level.metadata.ObjectPropertySchema.Kind.BOOLEAN) {
-                        if (ImGui.checkbox(field.label(), current != 0)) edits.accept(() -> controller.setSelectedObjectProperty(field.id(), current == 0 ? 1 : 0));
+                        if (ui.checkbox(name, current != 0)) edits.accept(() -> controller.setSelectedObjectProperty(field.id(), current == 0 ? 1 : 0));
                     } else if (field.kind() == com.openggf.level.metadata.ObjectPropertySchema.Kind.ENUM) {
-                        ImGui.textDisabled(field.label());
+                        ui.dimParagraph(name);
                         ImGui.setNextItemWidth(-1);
-                        if (ImGui.beginCombo("##value", field.display(spawn.subtype()))) {
+                        if (ui.beginCombo("##value", ObjectPropertyText.display(controller.selectedObjectProperties(), field, spawn.subtype()))) {
                             try {
                                 for (var choice : field.choices().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey()).toList()) {
-                                    if (ImGui.selectable(choice.getValue(), current == choice.getKey())) {
+                                    if (ui.selectable(field.id() + choice.getKey(),
+                                            text(ObjectPropertyText.choiceId(controller.selectedObjectProperties(), field, choice.getKey())), current == choice.getKey())) {
                                         int value = choice.getKey();
                                         edits.accept(() -> controller.setSelectedObjectProperty(field.id(), value));
                                     }
@@ -1029,7 +1077,7 @@ public final class EditorChromeShell implements AutoCloseable {
                         }
                     } else {
                         var value = new imgui.type.ImInt(current);
-                        ImGui.textDisabled(field.label());
+                        ui.dimParagraph(name);
                         ImGui.setNextItemWidth(-1);
                         if (ImGui.inputInt("##value", value) && value.get() >= 0 && value.get() <= field.maximum()) {
                             int next = value.get();
@@ -1038,13 +1086,13 @@ public final class EditorChromeShell implements AutoCloseable {
                     }
                 } finally { ImGui.popID(); }
             }
-            if (ImGui.checkbox("Flip horizontal", (spawn.renderFlags() & 1) != 0)) controller.toggleSelectedSpawnFlag(1);
-            if (ImGui.checkbox("Flip vertical", (spawn.renderFlags() & 2) != 0)) controller.toggleSelectedSpawnFlag(2);
-            if (ImGui.checkbox("Respawn tracked  (R)", spawn.respawnTracked())) frame.dispatch().accept(Action.TOGGLE_SELECTED_RESPAWN);
-            if (ImGui.button(EditorIcons.MOVE + "  Move to cursor  (M)", -1, 0)) frame.dispatch().accept(Action.MOVE_SELECTED_SPAWN_TO_CURSOR);
-            if (ImGui.button(EditorIcons.ERASER + "  Delete placement", -1, 0)) frame.dispatch().accept(Action.DELETE_SPAWN);
+            if (ui.checkbox(label(Action.TOGGLE_H_FLIP), (spawn.renderFlags() & 1) != 0)) controller.toggleSelectedSpawnFlag(1);
+            if (ui.checkbox(label(Action.TOGGLE_V_FLIP), (spawn.renderFlags() & 2) != 0)) controller.toggleSelectedSpawnFlag(2);
+            if (ui.checkbox(withKey(text("editor.desktop.respawn_tracked"), "R"), spawn.respawnTracked())) frame.dispatch().accept(Action.TOGGLE_SELECTED_RESPAWN);
+            if (ui.button(EditorIcons.MOVE, withKey(Action.MOVE_SELECTED_SPAWN_TO_CURSOR), -1)) frame.dispatch().accept(Action.MOVE_SELECTED_SPAWN_TO_CURSOR);
+            if (ui.button(EditorIcons.ERASER, label(Action.DELETE_SPAWN), -1)) frame.dispatch().accept(Action.DELETE_SPAWN);
         }
-        helpFooter("Click places the brush. Right-click selects an existing placement.");
+        helpFooter(text("editor.desktop.object_help"));
     }
 
     private void gizmoInspector(LevelEditorController controller, ObjectSpawn spawn) {
@@ -1053,61 +1101,52 @@ public final class EditorChromeShell implements AutoCloseable {
             ImGui.pushID(field.key());
             try {
                 switch (field.kind()) {
-                    case BOOL -> { if (ImGui.checkbox(field.label(), (Boolean)current))
+                    case BOOL -> { if (ui.checkbox(field.label(), (Boolean)current))
                         edits.accept(() -> controller.setSelectedGizmoProperty(field.key(), !(Boolean)current)); }
                     case INT -> {
                         var value = new imgui.type.ImInt((Integer)current);
-                        ImGui.textDisabled(field.label());
+                        ui.dimParagraph(field.label());
                         ImGui.setNextItemWidth(-1);
                         if (ImGui.inputInt("##value", value) && value.get() >= field.min() && value.get() <= field.max()) {
                             int next = value.get(); edits.accept(() -> controller.setSelectedGizmoProperty(field.key(), next));
                         }
                     }
                     case ENUM -> {
-                        ImGui.textDisabled(field.label());
+                        ui.dimParagraph(field.label());
                         ImGui.setNextItemWidth(-1);
-                        if (ImGui.beginCombo("##value", (String)current)) {
-                            try { for (String choice : field.choices()) if (ImGui.selectable(choice, choice.equals(current)))
+                        if (ui.beginCombo("##value", (String)current)) {
+                            try { for (String choice : field.choices()) if (ui.selectable(choice, choice.equals(current)))
                                 edits.accept(() -> controller.setSelectedGizmoProperty(field.key(), choice)); }
                             finally { ImGui.endCombo(); }
                         }
                     }
                     case TEXT -> {
-                        ImGui.textDisabled(field.label()); ImGui.textWrapped((String)current);
-                        if (ImGui.button("Edit...")) edits.accept(() -> controller.openGizmoTextField(field));
+                        ui.dimParagraph(field.label()); ui.paragraph((String)current);
+                        if (ui.button(text("editor.menu.group.edit"))) edits.accept(() -> controller.openGizmoTextField(field));
                     }
                 }
             } finally { ImGui.popID(); }
         }
         if (spawn.authoredProperties() instanceof com.openggf.level.objects.authored.AuthoredObjectProperties.Warp)
-            ImGui.textWrapped("Place another Warp to create the exit. The lower placement ID is the one-way source.");
+            ui.paragraph(text("editor.desktop.warp_help"));
         if (spawn.authoredProperties() instanceof com.openggf.level.objects.authored.AuthoredObjectProperties.StageplayTrigger)
-            ImGui.textWrapped("Stageplay uses the public blocking player. Up activates button triggers.");
+            ui.paragraph(text("editor.desktop.stageplay_trigger_help"));
     }
 
-    private static void row(String label, String value) {
-        ImGui.tableNextRow();
-        ImGui.tableNextColumn();
-        ImGui.textDisabled(label);
-        ImGui.tableNextColumn();
-        ImGui.text(value);
-    }
+    private void row(String label, String value) { ui.row(label, value); }
 
-    private static void helpFooter(String text) {
+    private void helpFooter(String words) {
         ImGui.spacing();
         ImGui.spacing();
-        ImGui.pushStyleColor(ImGuiCol.Text, EditorChromeTheme.TEXT_DIM);
-        ImGui.textWrapped(EditorIcons.INFO + "  " + text);
-        ImGui.popStyleColor();
+        ui.dimParagraph(words);
     }
 
-    private static String collisionLabel(String mode) {
+    private static String collisionLabel(com.openggf.level.CollisionMode mode) {
         return switch (mode) {
-            case "NO_COLLISION" -> "None";
-            case "TOP_SOLID" -> "Top only";
-            case "LEFT_RIGHT_BOTTOM_SOLID" -> "Sides and bottom";
-            case "ALL_SOLID" -> "Solid";
-            default -> mode;
+            case NO_COLLISION -> text("editor.editor_hud_painter.none_1g5zs");
+            case TOP_SOLID -> text("editor.editor_hud_painter.top_only_1j5qi7r");
+            case LEFT_RIGHT_BOTTOM_SOLID -> text("editor.editor_hud_painter.sides_and_bottom_11bs0ns");
+            case ALL_SOLID -> text("editor.editor_hud.solid_1bo3gr");
         };
     }
 
@@ -1121,22 +1160,24 @@ public final class EditorChromeShell implements AutoCloseable {
         ImGui.pushStyleColor(ImGuiCol.WindowBg, EditorChromeTheme.rgba(0x12141A, 1f));
         if (ImGui.begin("##status", FIXED_WINDOW)) {
             String status = controller.statusText();
-            boolean warning = status != null && (status.contains("first") || status.contains("cannot")
-                    || status.contains("Cannot") || status.contains("unsupported"));
-            ImGui.textColored(warning ? EditorChromeTheme.WARNING : EditorChromeTheme.TEXT_DIM,
-                    warning ? EditorIcons.ALERT : EditorIcons.INFO);
-            ImGui.sameLine();
-            ImGui.text(status == null || status.isBlank() ? "Ready" : status);
             var cursor = controller.worldCursor();
             String mode = switch (controller.spawnEditMode()) {
-                case TILES -> "Terrain";
-                case OBJECTS -> "Objects";
-                case RINGS -> "Rings";
+                case TILES -> text("editor.editor_hud.terrain_3zm3o5");
+                case OBJECTS -> text("editor.editor_hud.objects_2z9is");
+                case RINGS -> text("editor.editor_hud.rings_1b0ieb");
             };
-            String right = "X " + cursor.x() + "   Y " + cursor.y() + "     "
-                    + (controller.activeLayer() == 0 ? "Foreground" : "Background") + "     " + mode;
-            ImGui.sameLine(ImGui.getWindowWidth() - ImGui.calcTextSizeX(right) - 14);
-            ImGui.textDisabled(right);
+            String place = "X " + cursor.x() + "   Y " + cursor.y(), layer = layer(controller);
+            float right = ui.width(place) + ui.width(layer) + ui.width(mode) + 40;
+            ImGui.textColored(EditorChromeTheme.TEXT_DIM, EditorIcons.INFO);
+            ImGui.sameLine();
+            ui.status(status == null || status.isBlank() ? text("editor.level_editor_controller.ready_1axoqr") : status,
+                    ImGui.getContentRegionAvailX() - right - 16);
+            ImGui.sameLine(ImGui.getWindowWidth() - right - 14);
+            ui.dim(place);
+            ImGui.sameLine(0, 20);
+            ui.dim(layer);
+            ImGui.sameLine(0, 20);
+            ui.dim(mode);
         }
         ImGui.end();
         ImGui.popStyleColor();
@@ -1174,19 +1215,20 @@ public final class EditorChromeShell implements AutoCloseable {
                 commandPaletteFocus = false;
             }
             ImGui.setNextItemWidth(-1);
-            boolean submitted = ImGui.inputTextWithHint("##commandFilter", EditorIcons.SEARCH + "  Type a command",
-                    commandFilter, imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
-            String query = commandFilter.get().trim().toLowerCase(Locale.ROOT);
+            boolean submitted = ui.search("##commandFilter", commandFilter, text("editor.desktop.type_command"), imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
+            String query = commandFilter.get().trim().toLowerCase(UiMessages.locale());
             Runnable first = null;
             int shown = 0;
             ImGui.beginChild("##commandList", 0, 300, false);
             // The engine catalogue contains editing actions shared by both editor hosts.
             var commands = new java.util.ArrayList<>(palette.actionCommands(frame.dispatch()));
-            commands.addAll(frame.commands());
+            commands.addAll(frame.playtests());
+            commands.addAll(frame.workspaces());
+            commands.addAll(frame.projects());
             for (var command : commands) {
-                if (!query.isEmpty() && !command.label().toLowerCase(Locale.ROOT).contains(query)) continue;
+                if (!query.isEmpty() && !command.label().toLowerCase(UiMessages.locale()).contains(query)) continue;
                 if (first == null) first = command.action();
-                if (ImGui.selectable(command.label(), shown == 0)) {
+                if (ui.selectable("command" + shown, command.label(), shown == 0)) {
                     closeCommandPalette();
                     command.action().run();
                 }

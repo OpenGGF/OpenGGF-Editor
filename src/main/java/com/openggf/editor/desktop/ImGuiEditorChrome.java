@@ -102,18 +102,21 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
                 } finally { imgui.ImGui.endDisabled(); }
                 if (form) stageplayForm.draw(engine.stageplay().menu(), pending::addLast);
             } else {
-                var commands = new java.util.ArrayList<EditorCommandPalette.HostCommand>();
-                for (var command : engine.commands()) commands.add(new EditorCommandPalette.HostCommand(command.label(),
-                        () -> pending.addLast(command.action())));
-                if (engine.stageplay() != null && commands.stream().noneMatch(command -> command.label().toLowerCase(java.util.Locale.ROOT).contains("stageplay")))
-                    commands.add(new EditorCommandPalette.HostCommand("Stageplay workspace (F4)",
-                            () -> pending.addLast(engine.stageplay()::activate)));
+                var palette = EditorCommandPalette.forController(engine.controller());
                 shell.setEditDispatcher(pending::addLast);
                 canvas = shell.draw(new EditorChromeShell.Frame(engine.controller(),
-                        action -> pending.addLast(() -> engine.dispatch(action)), List.copyOf(commands),
+                        action -> pending.addLast(() -> engine.dispatch(action)),
+                        queued(palette.extraCommands(EditorCommandPalette.Group.PROJECT)),
+                        queued(palette.extraCommands(EditorCommandPalette.Group.PLAYTEST)),
+                        queued(palette.extraCommands(EditorCommandPalette.Group.EDITOR)),
                         game[0], game[1], game[2], game[3], game[4]));
             }
         } finally { host.endFrameAndRender(); }
+    }
+
+    private List<EditorCommandPalette.HostCommand> queued(List<EditorCommandPalette.HostCommand> commands) {
+        return commands.stream().map(command -> new EditorCommandPalette.HostCommand(command.label(), command.shortcut(),
+                () -> pending.addLast(command.action()))).toList();
     }
 
     @Override

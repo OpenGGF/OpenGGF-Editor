@@ -273,6 +273,17 @@ class TestStageplayChromePictures {
                 assertTrue(chrome.setActive(true));
                 for (int i = 0; i < 4; i++) render(chrome, surface,scene,1600,900);
                 capture("workspace",1600,900);
+                try {
+                    for (String tag : com.openggf.i18n.DraftLanguage.PROOFS) {
+                        com.openggf.i18n.DraftLanguage.select(tag);
+                        for (int i = 0; i < 3; i++) render(chrome, surface,scene,1600,900);
+                        capture("language-" + tag,1600,900);
+                        chrome.key(GLFW_KEY_F1, GLFW_PRESS, 0);
+                        for (int i = 0; i < 3; i++) render(chrome, surface,scene,1600,900);
+                        capture("language-" + tag + "-commands",1600,900);
+                        chrome.key(GLFW_KEY_ESCAPE,GLFW_PRESS,0); chrome.update(new InputHandler());
+                    }
+                } finally { com.openggf.i18n.DraftLanguage.restore(); }
                 chrome.key(GLFW_KEY_F1, GLFW_PRESS, 0);
                 render(chrome, surface,scene,1600,900);
                 render(chrome, surface,scene,1600,900);
