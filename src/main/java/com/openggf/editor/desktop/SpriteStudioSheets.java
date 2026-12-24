@@ -232,8 +232,24 @@ final class SpriteStudioSheets {
         ImGui.dummy(width, height);
         ui.title(SpriteStudioText.behaviour(SpriteStudioBehaviours.of(behaviour)));
         ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, 6, 6);
-        int index = 0;
-        for (var setting : SpriteStudioBehaviours.settings(behaviour)) {
+        var first = SpriteStudioBehaviours.settings(creation, session.shown(), false);
+        settings(first, behaviour, 0);
+        var more = SpriteStudioBehaviours.settings(creation, session.shown(), true);
+        // The long list repeats the short one; two settings may share a name.
+        var shown = new ArrayList<>(first.stream().map(SpriteStudioBehaviours.Setting::label).toList());
+        more.removeIf(setting -> shown.remove(setting.label()));
+        if (!more.isEmpty() && ui.collapsing(text("editor.project.more_settings"), false)) settings(more, behaviour, first.size());
+        if (!(behaviour instanceof CreationBehaviour.Scenery)
+                && kit.wide("hitbox", Icon.HITBOX, text("editor.sprite_studio.edit_hitbox"), -1, false)) kit.queue.accept(() -> {
+            shell.tab(Tab.DRAW);
+            shell.tool(Tool.HITBOX);
+        });
+        ImGui.popStyleVar();
+    }
+
+    private void settings(List<SpriteStudioBehaviours.Setting> settings, CreationBehaviour behaviour, int index) {
+        var session = shell.session();
+        for (var setting : settings) {
             String id = "setting" + index++;
             switch (setting.control()) {
                 case TOGGLE -> kit.toggle(id, setting.label(), setting.on(), () -> session.behaviour(setting.step().apply(1)));
@@ -242,12 +258,6 @@ final class SpriteStudioSheets {
                         by -> session.behaviour(setting.step().apply(by)));
             }
         }
-        if (!(behaviour instanceof CreationBehaviour.Scenery)
-                && kit.wide("hitbox", Icon.HITBOX, text("editor.sprite_studio.edit_hitbox"), -1, false)) kit.queue.accept(() -> {
-            shell.tab(Tab.DRAW);
-            shell.tool(Tool.HITBOX);
-        });
-        ImGui.popStyleVar();
     }
 
     private void message(String label, CreationBehaviour behaviour) {
