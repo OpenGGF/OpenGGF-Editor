@@ -56,6 +56,8 @@ final class EditorIcons {
     static final String VIDEO = "";
     static final String FILM = "";
     static final String MAP_PIN = "";
+    static final String FLAG = "";
+    static final String LOCK = "";
     static final String ZOOM_IN = "";
     static final String ZOOM_OUT = "";
     static final String MAXIMIZE = "";

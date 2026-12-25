@@ -74,6 +74,12 @@ class TestSpriteStudioPictures {
             bench.reach("more-settings", "setting2.less");
             bench.click("more-settings");
             save(bench, at + "6-more");
+            bench.reach("sound-BEATEN_SOUND", "setting2.less");
+            save(bench, at + "6-sounds");
+            bench.click("sound-BEATEN_SOUND");
+            bench.click("sound-MAGIC");
+            save(bench, at + "6-sound");
+            bench.key(GLFW_KEY_ESCAPE, 0);
             for (var choice : new SpriteStudioBehaviours.Choice[] {SpriteStudioBehaviours.Choice.SWITCH, SpriteStudioBehaviours.Choice.MAKER}) {
                 bench.session().behaviour(SpriteStudioBehaviours.choose(bench.session().creation().behaviour(), choice));
                 bench.frames(10);

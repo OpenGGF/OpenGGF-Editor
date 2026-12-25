@@ -209,13 +209,22 @@ final class SpriteStudioGroundPage {
         if (ground.tracks() != 3) ui.dimParagraph(text("editor.sprite_studio.ground.track.hint"));
     }
 
+    /** What painting does to a tile that the game redraws in play. */
+    private static String moving(Reach reach) {
+        return reach == Reach.HERE ? text("editor.sprite_studio.ground.moving.here") : text("editor.sprite_studio.ground.moving.everywhere");
+    }
+
     /** How far an edit reaches, with how many places that is, and how much more can be painted. */
     private void reach(boolean shape) {
         int places = ground.places(canvas.thing());
         float width = ImGui.getContentRegionAvailX(), x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY() + 4;
-        ui.lines(ImGui.getWindowDrawList(), x, y, width, StudioKit.TEXT, places == 0 ? text("editor.sprite_studio.ground.nothing")
+        boolean moves = !shape && canvas.moves() && ground.anyMoves();
+        ui.lines(ImGui.getWindowDrawList(), x, y, width, moves ? EditorChromeTheme.rgba(SpriteStudioGroundView.MOVES, 1) : StudioKit.TEXT, moves ? moving(ground.reach())
+                : places == 0 ? text("editor.sprite_studio.ground.nothing")
                 : shape ? text("editor.sprite_studio.ground.piece_places", Map.of("count", places)) : text("editor.sprite_studio.ground.tile_places", Map.of("count", places)));
-        ImGui.dummy(width, ui.linePitch() + 4);
+        // Whatever is pointed at, the panel below stays where it is.
+        int rows = shape || !ground.anyMoves() ? 1 : Math.max(ui.wrap(moving(Reach.HERE), width).size(), ui.wrap(moving(Reach.EVERYWHERE), width).size());
+        ImGui.dummy(width, rows * ui.linePitch() + 4);
         kit.choice("here", text("editor.sprite_studio.ground.here"), ground.reach() == Reach.HERE, () -> shell.ground().reach(Reach.HERE));
         kit.choice("everywhere", text("editor.sprite_studio.ground.everywhere"), ground.reach() == Reach.EVERYWHERE, () -> shell.ground().reach(Reach.EVERYWHERE));
         ui.tooltip(StudioKit.withKey(text("editor.sprite_studio.ground.change_all"), shell.commands().find("ground.everywhere").key()));

@@ -321,9 +321,13 @@ final class Ui {
     /** A docked panel. {@code id} stays the same in every language, so the layout does too. */
     boolean beginPanel(String label, String id) { return beginPanel(label, id, 0); }
 
-    boolean beginPanel(String label, String id, int flags) {
+    boolean beginPanel(String label, String id, int flags) { return beginPanel(label, id, null, flags); }
+
+    /** {@code shown} becomes false when the creator closes the panel; null for one that stays. */
+    boolean beginPanel(String label, String id, imgui.type.ImBoolean shown, int flags) {
         boolean shaped = !drawable(label);
-        boolean open = ImGui.begin((shaped ? blank(label) : label) + "###" + id, flags);
+        String title = (shaped ? blank(label) : label) + "###" + id;
+        boolean open = shown == null ? ImGui.begin(title, flags) : ImGui.begin(title, shown, flags);
         if (shaped && open) {
             // ImGui leaves the tab's rectangle as the last item; it lies above the panel's own clip.
             var list = ImGui.getWindowDrawList();

@@ -797,6 +797,13 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
         else if (tab == Tab.BEHAVIOUR) tab(Tab.DRAW);
     }
 
+    /** Whether a line or drag goes on in the drawing or the ground. */
+    boolean stroking() {
+        var session = session();
+        var ground = ground();
+        return session != null && session.stroking() || ground != null && ground.stroking();
+    }
+
     void finishPendingEdits() {
         held = Held.NONE;
         heldKey = 0;

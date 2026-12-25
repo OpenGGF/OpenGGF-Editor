@@ -25,7 +25,7 @@ final class SpriteLibrary implements AutoCloseable {
     private final StudioKit kit;
     private Consumer<Runnable> edits = Runnable::run;
     /** The brush the list last scrolled to. */
-    private String revealed;
+    private String revealed, clicked;
 
     SpriteLibrary(EditorChromeHost host) { kit = new StudioKit(host); }
 
@@ -60,6 +60,7 @@ final class SpriteLibrary implements AutoCloseable {
                 tile(studio, session, controller, sprite, w, h, words, sprite.id().equals(brush));
             }
             ImGui.popStyleVar();
+            if (brush != null && brush.equals(revealed)) clicked = null;
             revealed = brush;
         }
         ImGui.dummy(0, 4);
@@ -70,10 +71,13 @@ final class SpriteLibrary implements AutoCloseable {
                       float w, float h, float words, boolean chosen) {
         String id = sprite.id();
         ImGui.pushID(id);
-        if (ImGui.invisibleButton("##sprite", w, h, ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight))
+        if (ImGui.invisibleButton("##sprite", w, h, ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight)) {
+            clicked = id;
             edits.accept(() -> controller.selectCreationBrush(id));
+        }
         kit.mark("library-" + id);
-        if (chosen && !id.equals(revealed)) ImGui.setScrollHereY();
+        // One that was clicked stays where it is, or the second click of a double click would meet another one.
+        if (chosen && !id.equals(revealed) && !id.equals(clicked)) ImGui.setScrollHereY();
         if (ImGui.isItemHovered() && ImGui.isMouseDoubleClicked(ImGuiMouseButton.Left)) edits.accept(() -> open(studio, id));
         if (ImGui.isItemVisible()) kit.tile(sprite, kit.pictures().sprite(session, sprite), sprite.name(), w, h, words, chosen);
         if (!ImGui.isPopupOpen("##about")) kit.ui().tooltip(sprite.name() + "\n" + behaviour(sprite) + "\n" + text("editor.desktop.sprites.library_tip"));

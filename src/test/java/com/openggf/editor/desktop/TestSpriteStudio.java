@@ -5,6 +5,8 @@ import com.openggf.editor.sprite.SpriteStudioPalettes;
 import com.openggf.editor.sprite.SpriteStudioSession.Tool;
 import com.openggf.i18n.UiMessages;
 import com.openggf.level.objects.creation.CreationBehaviour;
+import com.openggf.level.objects.creation.CreationSound;
+import com.openggf.level.objects.creation.CreationSounds;
 import com.openggf.level.objects.creation.CreationDefinition.Role;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -311,6 +313,44 @@ class TestSpriteStudio {
         assertEquals(Tool.HITBOX, bench.session().tool());
         bench.click("fit");
         assertTrue(bench.session().canUndo());
+    }
+
+    @Test void aSoundIsHeardFirstAndTakenWithASecondStep() {
+        start("snail");
+        bench.key(GLFW_KEY_4, GLFW_MOD_SHIFT);
+        bench.reach("sound-BEATEN_SOUND", "setting0.less");
+        var before = bench.session().creation();
+        bench.click("sound-BEATEN_SOUND");
+        assertEquals(List.of(), bench.heard, "Opening the list plays nothing");
+        bench.click("sound-BOOM");
+        bench.click("sound-CHIME");
+        assertEquals(List.of("BEATEN_SOUND BOOM", "BEATEN_SOUND CHIME"), bench.heard);
+        assertEquals(before, bench.session().creation(), "Listening chooses nothing");
+        bench.key(GLFW_KEY_ESCAPE, 0);
+        bench.click("sound-BEATEN_SOUND");
+        assertEquals(before, bench.session().creation());
+        bench.click("sound-BOOM");
+        bench.click("take-sound");
+        assertEquals(CreationSound.BOOM, CreationSounds.chosen(bench.session().creation().behaviour(), CreationBehaviour.Option.BEATEN_SOUND));
+        bench.key(GLFW_KEY_Z, GLFW_MOD_CONTROL);
+        assertEquals(before, bench.session().creation(), "One thing to undo");
+    }
+
+    @Test void theArrowsAndEnterChooseASoundToo() {
+        start("snail");
+        bench.key(GLFW_KEY_4, GLFW_MOD_SHIFT);
+        bench.reach("sound-BEATEN_SOUND", "setting0.less");
+        bench.click("sound-BEATEN_SOUND");
+        for (int key : new int[] {GLFW_KEY_LEFT, GLFW_KEY_UP}) bench.key(key, 0);
+        assertEquals(List.of(), bench.heard, "There is nothing before the first one");
+        bench.key(GLFW_KEY_RIGHT, 0);
+        bench.key(GLFW_KEY_DOWN, 0);
+        bench.key(GLFW_KEY_SPACE, 0);
+        var sounds = SpriteStudioBehaviours.sounds(bench.session().creation().behaviour(), CreationBehaviour.Option.BEATEN_SOUND);
+        assertEquals(List.of("BEATEN_SOUND " + sounds.get(1), "BEATEN_SOUND " + sounds.get(4), "BEATEN_SOUND " + sounds.get(4)), bench.heard);
+        bench.key(GLFW_KEY_ENTER, 0);
+        assertEquals(sounds.get(4), CreationSounds.chosen(bench.session().creation().behaviour(), CreationBehaviour.Option.BEATEN_SOUND));
+        assertTrue(bench.workspace.active());
     }
 
     @Test void escStepsBackAndNeverLeavesTheStudioByItself() {

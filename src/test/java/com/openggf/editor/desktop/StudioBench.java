@@ -22,8 +22,10 @@ import com.openggf.game.GameId;
 import com.openggf.game.GameModule;
 import com.openggf.game.common.CommonObjectPlacementEncoding;
 import com.openggf.game.session.EditorCursorState;
+import com.openggf.game.session.SessionManager;
 import com.openggf.game.sonic2.Sonic2GameModule;
 import com.openggf.game.sonic2.objects.Sonic2ObjectRegistry;
+import com.openggf.graphics.GraphicsManager;
 import com.openggf.level.AbstractLevel;
 import com.openggf.level.Block;
 import com.openggf.level.Chunk;
@@ -33,11 +35,14 @@ import com.openggf.level.Palette;
 import com.openggf.level.Pattern;
 import com.openggf.level.SolidTile;
 import com.openggf.level.objects.ObjectSpawn;
+import com.openggf.level.objects.creation.CreationBehaviour;
+import com.openggf.level.objects.creation.CreationSounds;
 import com.openggf.editor.persistence.FullLevelExporter;
 
 import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -58,6 +63,8 @@ final class StudioBench implements AutoCloseable {
     EditorProjectDocument offered;
     int saves;
     String status = "";
+    /** Every sound a creator listened to, as "moment sound". */
+    final List<String> heard = new ArrayList<>();
     /** What the level editor's own commands do; nothing unless a test wants them. */
     Consumer<EditorInputHandler.Action> actions = action -> { };
     final LevelEditorController controller = new LevelEditorController();
@@ -66,7 +73,9 @@ final class StudioBench implements AutoCloseable {
     final ImGuiEditorChrome chrome;
     /** Moves the view over the level as the engine does. */
     private final EditorCanvasCamera canvas = new EditorCanvasCamera();
-    private final Camera camera = new Camera();
+    Camera camera = new Camera();
+    /** The level editor's own keys, mouse and commands; null while a test sends commands itself. */
+    EditorInputHandler editor;
     final InputHandler input = new InputHandler(InputBindingFactory.standaloneSupplier(), List::of);
     private final Offscreen surface;
     private final int width, height, density;
@@ -94,8 +103,10 @@ final class StudioBench implements AutoCloseable {
             public void status(String message) { status = message; }
             public void execute(EditorCommand command) { controller.executeCommand(command); }
             public void saveProject() { saves++; }
+            public void hear(CreationBehaviour behaviour, CreationBehaviour.Option moment) { heard.add(moment + " " + CreationSounds.chosen(behaviour, moment)); }
             public ObjectSpawn chosen() { return controller.selectedObjectSpawn(); }
-            public EditorStockObjectPalette stockObjects() { return controller.objectPaletteOrNull(); }
+            /** Looks are read from the ROM, which a level of its own has not. */
+            public EditorStockObjectPalette stockObjects() { return editor == null ? controller.objectPaletteOrNull() : null; }
             public GroundSession.Editor ground() { return controller.currentLevel() == null ? null : controller.ground(); }
             public Palette levelPalette(int line) { return controller.currentLevel() == null ? null : controller.currentLevel().getPalette(line); }
             public Adoption makeProject() {
@@ -224,6 +235,32 @@ final class StudioBench implements AutoCloseable {
         controller.configureSpawnEditing(new Sonic2ObjectRegistry(), new CommonObjectPlacementEncoding());
     }
 
+    /** From here on keys, mouse and commands do in the level what they do in the engine, with the editor's own camera. */
+    void live() {
+        SessionManager.openGameplaySession(new Sonic2GameModule());
+        camera = SessionManager.enterEditorMode(controller.worldCursor()).getCamera();
+        var graphics = GraphicsManager.getInstance();
+        controller.setCanvasNavigationSupplier(() -> true);
+        editor = new EditorInputHandler(controller, () -> camera, () -> graphics);
+        editor.setFrontEnd(new EditorInputHandler.FrontEnd() {
+            public boolean update(InputHandler in) { return chrome.update(in); }
+            public void finishPendingEdits() { chrome.finishPendingEdits(); }
+            public boolean showStamps() { return chrome.showStamps(); }
+            public boolean showOverview() { return chrome.showOverview(); }
+            public boolean ownsWelcomeTick() { return chrome.ownsWelcomeTick(); }
+            public boolean isStroking() { return chrome.isStroking(); }
+        });
+        actions = editor::handleAction;
+        frames(3);
+    }
+
+    /** A place of the level in the window. */
+    float[] place(int x, int y) {
+        var frame = controller.canvasView().frame();
+        float unit = frame.scale() * controller.canvasView().zoom();
+        return new float[] {(frame.x() + (x - camera.getXCopy()) * unit) / density, (frame.y() + (y - camera.getYCopy()) * unit) / density};
+    }
+
     private boolean drawn() { return workspace.active() || controller.currentLevel() != null; }
 
     SpriteStudioSession session() { return workspace.session(); }
@@ -232,7 +269,7 @@ final class StudioBench implements AutoCloseable {
     void frame() {
         show();
         input.refreshLogicalSnapshot();
-        if (drawn()) chrome.update(input);
+        if (editor != null) editor.update(input); else if (drawn()) chrome.update(input);
         input.update();
     }
 
@@ -244,6 +281,10 @@ final class StudioBench implements AutoCloseable {
         chrome.setActive(true);
         chrome.gameViewport(width, height, width * density, height * density, 320, 224);
         canvas.setFrame(controller, camera, chrome.canvas());
+        if (editor != null) {
+            canvas.follow(controller, camera, true, false);
+            camera.captureRenderCopy();
+        }
         chrome.render(width, height, width * density, height * density);
     }
 
@@ -351,5 +392,6 @@ final class StudioBench implements AutoCloseable {
     @Override public void close() throws Exception {
         chrome.close();
         surface.close();
+        if (editor != null) SessionManager.clear();
     }
 }

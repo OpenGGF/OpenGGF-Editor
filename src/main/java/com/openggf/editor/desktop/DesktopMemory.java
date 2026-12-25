@@ -16,13 +16,13 @@ import java.util.logging.Logger;
 final class DesktopMemory {
     private static final Logger LOGGER = Logger.getLogger(DesktopMemory.class.getName());
     /** Goes up when the panels change so much that an old arrangement no longer fits them. */
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
 
-    record Stored(int version, String layout, boolean gallery, Map<String, String> folders) { }
+    record Stored(int version, String layout, boolean gallery, boolean overview, Map<String, String> folders) { }
 
     private final Path file;
     private String layout = "";
-    private boolean gallery = true;
+    private boolean gallery = true, overview = true;
     private final Map<String, String> folders = new HashMap<>();
 
     /** {@code file} may be null, which keeps nothing. */
@@ -34,6 +34,7 @@ final class DesktopMemory {
             if (stored == null || stored.version() != VERSION) return;
             if (stored.layout() != null) layout = stored.layout();
             gallery = stored.gallery();
+            overview = stored.overview();
             if (stored.folders() != null) stored.folders().forEach((kind, folder) -> { if (folder != null) folders.put(kind, folder); });
         } catch (IOException | IllegalArgumentException unreadable) {
             LOGGER.log(Level.WARNING, "The desktop editor's window settings cannot be read; it starts with the usual ones", unreadable);
@@ -55,6 +56,15 @@ final class DesktopMemory {
     void gallery(boolean shown) {
         if (shown == gallery) return;
         gallery = shown;
+        save();
+    }
+
+    /** Whether the level editor shows the whole level beside the level view. */
+    boolean overview() { return overview; }
+
+    void overview(boolean shown) {
+        if (shown == overview) return;
+        overview = shown;
         save();
     }
 
@@ -80,7 +90,7 @@ final class DesktopMemory {
             Files.createDirectories(file.getParent());
             Path written = Files.createTempFile(file.getParent(), "desktop", ".tmp");
             try {
-                Files.write(written, EngineMappers.json().writeValueAsBytes(new Stored(VERSION, layout, gallery, folders)));
+                Files.write(written, EngineMappers.json().writeValueAsBytes(new Stored(VERSION, layout, gallery, overview, folders)));
                 Files.move(written, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } finally { Files.deleteIfExists(written); }
         } catch (IOException unwritable) {

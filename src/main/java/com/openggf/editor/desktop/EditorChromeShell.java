@@ -1,6 +1,7 @@
 package com.openggf.editor.desktop;
 
 import com.openggf.editor.canvas.CanvasText;
+import com.openggf.editor.canvas.EditorReach;
 import com.openggf.editor.properties.ObjectPropertyText;
 import com.openggf.editor.EditorCollisionPath;
 import com.openggf.editor.EditorCommandPalette;
@@ -11,8 +12,10 @@ import com.openggf.editor.EditorSpawnEditMode;
 import com.openggf.editor.EditorStockObjectPalette;
 import com.openggf.editor.LevelEditorController;
 import com.openggf.editor.hud.SpriteStudioPictures.Icon;
+import com.openggf.editor.hud.EditorCanvasInfo;
 import com.openggf.editor.hud.EditorHudLayout.Rect;
 import com.openggf.editor.sprite.SpriteStudioWorkspace;
+import com.openggf.editor.terrain.GroundBrush;
 import com.openggf.level.Block;
 import com.openggf.level.Chunk;
 import com.openggf.level.ChunkDesc;
@@ -90,6 +93,8 @@ public final class EditorChromeShell implements AutoCloseable {
     private final com.openggf.editor.render.EditorObjectPreviewCache objectArt = new com.openggf.editor.render.EditorObjectPreviewCache();
     private final SpriteLibrary sprites;
     private final StampLibrary stamps;
+    private final OverviewPanel overview;
+    private final DesktopMemory memory;
     /** The library lists stamps instead of blocks or objects, until the creator goes on with something else. */
     private boolean showStamps;
     private EditorSpawnEditMode stampsOver;
@@ -108,6 +113,21 @@ public final class EditorChromeShell implements AutoCloseable {
 
     SpriteLibrary sprites() { return sprites; }
 
+    /** One editor tick. */
+    void tick(LevelEditorController controller) {
+        sprites.tick();
+        overview.tick(controller);
+    }
+
+    /** Shows the whole level, or puts it away when it is in sight. */
+    boolean showOverview(LevelEditorController controller) {
+        boolean alone = levelAlone(controller);
+        if (alone) controller.canvasView().toggleFullView();
+        memory.overview(alone || !memory.overview() || !overview.inSight());
+        overview.forward();
+        return true;
+    }
+
     /** Turns the library to the stamps. */
     boolean showStamps() { showStamps = true; stampsOver = null; filter.set(""); return true; }
     private float toolbarRight;
@@ -123,11 +143,15 @@ public final class EditorChromeShell implements AutoCloseable {
     private int paletteEditLine = 1, paletteEditColor;
     private Area canvas = new Area(0, 0, 1, 1);
 
-    public EditorChromeShell(EditorChromeHost host) {
+    public EditorChromeShell(EditorChromeHost host) { this(host, new DesktopMemory(null)); }
+
+    EditorChromeShell(EditorChromeHost host, DesktopMemory memory) {
         this.host = host;
+        this.memory = memory;
         sprites = new SpriteLibrary(host);
         tour = new TourCard(host, sprites.kit());
         stamps = new StampLibrary(sprites.kit());
+        overview = new OverviewPanel(sprites.kit());
     }
 
     public Area draw(Frame frame) {
@@ -149,15 +173,20 @@ public final class EditorChromeShell implements AutoCloseable {
             boolean alone = levelAlone(controller);
             if (alone && !bare) bareWords = System.nanoTime() + 4_000_000_000L;
             bare = alone;
-            if (alone) canvas = new Area(x, y, width, height);
-            else {
+            if (alone) {
+                canvas = new Area(x, y, width, height);
+                overview.away();
+            } else {
                 drawToolbar(frame, x, y, width);
                 drawStatusBar(frame, x, y + height - STATUS_HEIGHT, width);
                 drawDockspace(x, y + toolbarHeight, width, height - toolbarHeight - STATUS_HEIGHT);
                 drawLibrary(frame, level);
+                if (!memory.overview()) overview.away();
+                else if (!overview.draw(controller, edits)) memory.overview(false);
                 drawInspector(frame, level);
             }
             drawCanvasFrame(frame);
+            drawLimits(frame);
             drawTour(controller, alone);
             drawCommandPalette(frame);
         } finally {
@@ -207,6 +236,8 @@ public final class EditorChromeShell implements AutoCloseable {
                 action(frame, EditorIcons.COPY, Action.SAVE_STAMP, true);
                 action(frame, EditorIcons.CLIPBOARD, Action.PLACE_STAMP, true);
                 ImGui.separator();
+                action(frame, EditorIcons.LOCK, Action.TOGGLE_LOCK, true);
+                ImGui.separator();
                 if (ui.menuItem(EditorIcons.SEARCH, text("editor.menu.main.all_commands"), "F1")) openCommandPalette();
                 ImGui.endMenu();
             }
@@ -222,12 +253,21 @@ public final class EditorChromeShell implements AutoCloseable {
                 if (ui.menuItem("", text("editor.desktop.background_layer"), "L", controller.activeLayer() != 0, true) && controller.activeLayer() == 0)
                     frame.dispatch().accept(Action.TOGGLE_LAYER);
                 ImGui.separator();
+                for (var kind : EditorReach.Kind.values()) shown(frame, kind);
+                action(frame, "", Action.BRING_EVERYTHING_BACK, controller.reach().limited());
+                ImGui.separator();
                 action(frame, "", Action.ZOOM_IN, true);
                 action(frame, "", Action.ZOOM_OUT, true);
                 action(frame, "", Action.RESET_CANVAS_ZOOM, true);
                 ImGui.separator();
                 action(frame, "", Action.TOGGLE_FULL_VIEW, true);
-                if (ui.menuItem(text("editor.desktop.reset_layout"), "")) resetLayout = true;
+                if (ui.menuItem("", label(Action.SHOW_OVERVIEW), EditorCommandPalette.descriptor(Action.SHOW_OVERVIEW).shortcut(), memory.overview(), true))
+                    edits.accept(() -> showOverview(controller));
+                sprites.kit().mark("show-overview");
+                if (ui.menuItem(text("editor.desktop.reset_layout"), "")) {
+                    resetLayout = true;
+                    memory.overview(true);
+                }
                 sprites.kit().mark("reset-layout");
                 ImGui.endMenu();
             }
@@ -274,7 +314,7 @@ public final class EditorChromeShell implements AutoCloseable {
     /** Whether a project command begins a new part of the long file menu: sharing, the level, campaigns, bringing things in, other levels, leaving. */
     private static boolean startsGroup(EditorCommandPalette.HostCommand command) {
         return List.of(text("share.menu.command"), text("editor.editor_project_workspace.level_properties_j6i9nz"), text("editor.editor_project_workspace.campaign_levels_jo1x7j"),
-                text("editor.editor_project_workspace.import_art_1w396dk"), text("editor.editor_project_workspace.new_blank_level_12gxxco"),
+                text("editor.editor_project_workspace.import_art_1w396dk"), text("editor.welcome.new.title"),
                 text("editor.editor_project_workspace.close_project_qnwtld")).contains(command.label());
     }
 
@@ -284,6 +324,22 @@ public final class EditorChromeShell implements AutoCloseable {
     private void action(Frame frame, String icon, Action action, boolean enabled) {
         if (ui.menuItem(icon, label(action), EditorCommandPalette.descriptor(action).shortcut(), false, enabled))
             frame.dispatch().accept(action);
+    }
+
+    /** What the level view shows of one kind of thing; the level itself keeps all of it. */
+    private void shown(Frame frame, EditorReach.Kind kind) {
+        var controller = frame.controller();
+        if (kind == EditorReach.Kind.MARKS && controller.levelMarks() == null) return;
+        if (ui.menuItem("", switch (kind) {
+            case OBJECTS -> text("editor.editor_hud.objects_2z9is");
+            case RINGS -> text("editor.editor_hud.rings_1b0ieb");
+            case MARKS -> text("editor.canvas.wheel.marks");
+        }, "", controller.reach().shows(kind), true)) frame.dispatch().accept(switch (kind) {
+            case OBJECTS -> Action.SHOW_OR_HIDE_OBJECTS;
+            case RINGS -> Action.SHOW_OR_HIDE_RINGS;
+            case MARKS -> Action.SHOW_OR_HIDE_MARKS;
+        });
+        sprites.kit().mark("shown-" + kind);
     }
 
     /** The action's name, with its key when it has one. */
@@ -343,9 +399,16 @@ public final class EditorChromeShell implements AutoCloseable {
             breadcrumb(frame);
             var mode = controller.spawnEditMode();
             String terrain = text("editor.editor_hud.terrain_3zm3o5"), objects = text("editor.editor_hud.objects_2z9is"), rings = text("editor.editor_hud.rings_1b0ieb");
-            group(text("editor.editor_hud.mode_1firn"), terrain, objects, rings);
-            segment(terrain, mode == EditorSpawnEditMode.TILES, () -> controller.setSpawnEditMode(EditorSpawnEditMode.TILES));
+            String ground = text("editor.ground.name");
+            boolean drawsGround = controller.groundBrush().active();
+            group(text("editor.editor_hud.mode_1firn"), terrain, ground, objects, rings);
+            segment(terrain, mode == EditorSpawnEditMode.TILES && !drawsGround, () -> {
+                if (drawsGround) frame.dispatch().accept(Action.TOGGLE_GROUND_BRUSH); else controller.setSpawnEditMode(EditorSpawnEditMode.TILES);
+            });
             tour.mark(TourCard.Spot.TERRAIN);
+            segment(ground, drawsGround, () -> frame.dispatch().accept(Action.TOGGLE_GROUND_BRUSH));
+            sprites.kit().mark("ground-brush");
+            ui.tooltip(withKey(Action.TOGGLE_GROUND_BRUSH));
             segment(objects, mode == EditorSpawnEditMode.OBJECTS, () -> controller.setSpawnEditMode(EditorSpawnEditMode.OBJECTS));
             tour.mark(TourCard.Spot.OBJECTS);
             segment(rings, mode == EditorSpawnEditMode.RINGS, () -> controller.setSpawnEditMode(EditorSpawnEditMode.RINGS));
@@ -475,16 +538,19 @@ public final class EditorChromeShell implements AutoCloseable {
             imgui.internal.ImGui.dockBuilderRemoveNode(dockId);
             imgui.internal.ImGui.dockBuilderAddNode(dockId, imgui.internal.flag.ImGuiDockNodeFlags.DockSpace);
             imgui.internal.ImGui.dockBuilderSetNodeSize(dockId, width, height);
-            ImInt left = new ImInt(), rest = new ImInt(), right = new ImInt(), center = new ImInt();
+            ImInt left = new ImInt(), rest = new ImInt(), right = new ImInt(), center = new ImInt(), below = new ImInt(), above = new ImInt();
             imgui.internal.ImGui.dockBuilderSplitNode(dockId, ImGuiDir.Left, Math.min(0.3f, 330f / width), left, rest);
             imgui.internal.ImGui.dockBuilderSplitNode(rest.get(), ImGuiDir.Right,
                     Math.min(0.35f, 340f / Math.max(1f, width - 330f)), right, center);
-            imgui.internal.ImGui.dockBuilderDockWindow("###" + LIBRARY, left.get());
+            imgui.internal.ImGui.dockBuilderSplitNode(left.get(), ImGuiDir.Down, Math.min(.42f, 218f / height), below, above);
+            imgui.internal.ImGui.dockBuilderDockWindow("###" + LIBRARY, above.get());
+            imgui.internal.ImGui.dockBuilderDockWindow("###" + OverviewPanel.ID, below.get());
             imgui.internal.ImGui.dockBuilderDockWindow("###" + INSPECTOR, right.get());
             imgui.internal.ImGui.dockBuilderFinish(dockId);
             resetLayout = false;
         }
-        ImGui.dockSpace(dockId, 0, 0, ImGuiDockNodeFlags.PassthruCentralNode);
+        // The tab of the whole level has its own cross; one more at the far end would say the same.
+        ImGui.dockSpace(dockId, 0, 0, ImGuiDockNodeFlags.PassthruCentralNode | imgui.internal.flag.ImGuiDockNodeFlags.NoCloseButton);
         // Whatever the panels leave, wherever the creator has put them.
         var middle = imgui.internal.ImGui.dockBuilderGetCentralNode(dockId);
         canvas = middle != null && middle.isValidPtr() && middle.getSizeX() > 0 ? new Area(middle.getPosX(), middle.getPosY(), middle.getSizeX(), middle.getSizeY())
@@ -509,6 +575,7 @@ public final class EditorChromeShell implements AutoCloseable {
         else draw.addRect(game.x() - 1, game.y() - 1, game.right() + 1, game.bottom() + 1, EditorChromeTheme.GRID_LINE);
         drawPlacementScene(frame, draw);
         drawRegionGhost(frame, draw);
+        drawGroundBrush(frame, draw);
         drawTrail(frame, draw);
         if (bare) { wayBack(draw); return; }
         String caption = switch (controller.depth()) {
@@ -517,8 +584,51 @@ public final class EditorChromeShell implements AutoCloseable {
             case CHUNK -> block(controller.selection().selectedBlock()) + "  /  " + chunk(controller.selection().selectedChunk());
         };
         float line = game.fills() ? game.bottom() + 5 : game.bottom() + 6, left = game.fills() ? game.x() + 12 : game.x();
-        ui.at(draw, left, line, Math.max(1, game.right() - left - 8), EditorChromeTheme.TEXT_DIM, caption + "      "
-                + text("editor.desktop.zoom_hint", Map.of("zoom", controller.canvasView().zoomLabel())));
+        String help = help(controller), zoom = text("editor.desktop.zoom_hint", Map.of("zoom", controller.canvasView().zoomLabel()));
+        String words = help.isEmpty() ? caption : caption + "      " + help;
+        float room = Math.max(1, game.right() - left - 12), wide = ui.width(words);
+        // What to do comes first; how to zoom only stands beside it.
+        ui.at(draw, left, line, room, help.isEmpty() ? EditorChromeTheme.TEXT_DIM : EditorChromeTheme.rgba(0xC4CAD6, 1), words);
+        if (wide + 24 + ui.width(zoom) <= room) ui.at(draw, left + room - ui.width(zoom), line, room, EditorChromeTheme.TEXT_DIM, zoom);
+    }
+
+    /** What is happening in the level view, what the cursor is on or what to do next, in the engine's words. */
+    private static String help(LevelEditorController controller) {
+        // A chosen area has its buttons and its words in the inspector.
+        return controller.depth() != EditorHierarchyDepth.WORLD || controller.currentLevel() == null || controller.regionSelection() != null ? "" : EditorCanvasInfo.help(controller);
+    }
+
+    /** Says what is hidden or locked for as long as it is, on a button that brings everything back. */
+    private void drawLimits(Frame frame) {
+        var controller = frame.controller();
+        if (controller.currentLevel() == null || controller.depth() != EditorHierarchyDepth.WORLD || !controller.reach().limited()) return;
+        String words = EditorCanvasInfo.limits(controller), icon = controller.reach().hidden().isEmpty() ? EditorIcons.LOCK : EditorIcons.EYE_OFF;
+        ImGui.setNextWindowPos(canvas.x() + 10, canvas.y() + 10);
+        ImGui.setNextWindowSize(Math.max(40, Math.min(ui.buttonWidth(icon, words), canvas.width() - 20)), ImGui.getFrameHeight());
+        ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 0, 0);
+        ImGui.pushStyleVar(ImGuiStyleVar.WindowBorderSize, 1);
+        ImGui.pushStyleColor(ImGuiCol.WindowBg, EditorChromeTheme.rgba(0x262B35, .96f));
+        ImGui.pushStyleColor(ImGuiCol.Border, EditorChromeTheme.SELECTION);
+        ImGui.pushStyleColor(ImGuiCol.Button, 0);
+        ImGui.begin("##limits", FIXED_WINDOW | ImGuiWindowFlags.NoFocusOnAppearing);
+        if (ui.button(icon, words, -1)) frame.dispatch().accept(Action.BRING_EVERYTHING_BACK);
+        sprites.kit().mark("limits");
+        ui.tooltip(withKey(text("editor.canvas.limits.click"), EditorCommandPalette.descriptor(Action.BRING_EVERYTHING_BACK).shortcut()));
+        ImGui.end();
+        ImGui.popStyleColor(3);
+        ImGui.popStyleVar(2);
+    }
+
+    private static void drawGroundBrush(Frame frame, ImDrawList draw) {
+        var controller = frame.controller();
+        var editor = com.openggf.game.session.SessionManager.getCurrentEditorMode();
+        if (editor == null || controller.depth() != EditorHierarchyDepth.WORLD || !controller.groundBrush().active()) return;
+        var game = new Rect(frame.game().x(), frame.game().y(), frame.game().width(), frame.game().height());
+        var port = new CanvasPort(draw);
+        port.clip(game);
+        com.openggf.editor.render.EditorPlacementScene.groundBrush(port, game, frame.game().unit(controller, editor.getCamera()),
+                Short.toUnsignedInt(editor.getCamera().getXCopy()), editor.getCamera().getYCopy(), controller.groundBrush(), ImGui.getFrameCount());
+        port.unclip();
     }
 
     /** How to get the panels back, for a few seconds after they went. */
@@ -569,7 +679,7 @@ public final class EditorChromeShell implements AutoCloseable {
     }
 
     /** The engine's painting surface for what it draws over a level, on ImGui's. */
-    private record CanvasPort(ImDrawList draw) implements com.openggf.editor.welcome.EditorWelcomeOverlayPainter.CanvasPort {
+    record CanvasPort(ImDrawList draw) implements com.openggf.editor.welcome.EditorWelcomeOverlayPainter.CanvasPort {
         public void rect(float x, float y, float w, float h, int rgb, float alpha) { draw.addRectFilled(x, y, x + w, y + h, EditorChromeTheme.rgba(rgb, alpha)); }
         public void frame(float x, float y, float w, float h, float thickness, int rgb, float alpha) {
             draw.addRect(x, y, x + w, y + h, EditorChromeTheme.rgba(rgb, alpha), 0, 0, thickness);
@@ -716,7 +826,7 @@ public final class EditorChromeShell implements AutoCloseable {
         };
         int count = atlas.count(kind);
         Integer selected = switch (kind) {
-            case BLOCK -> controller.selectedBlockIndex();
+            case BLOCK -> controller.groundBrush().active() ? null : controller.selectedBlockIndex();
             case CHUNK -> controller.selection().selectedChunk();
             case PATTERN -> controller.selectedPatternRaw() == null ? null : controller.selectedPatternRaw() & 0x7FF;
         };
@@ -857,6 +967,8 @@ public final class EditorChromeShell implements AutoCloseable {
             // Custom sprites have their own pictures above.
             if (SpriteLibrary.KEY.equals(entry.objectKey())) continue;
             boolean available = objectArt.available(entry);
+            // What this level cannot show at all is not offered either way.
+            if (entry.objectKey() == null && !controller.works(entry.stockObjectId())) continue;
             if (!showInternalObjects && (!controller.isPlaceableObject(entry) || entry.objectKey() == null && !available)) continue;
             if (!query.isEmpty() && !entry.label().toLowerCase(Locale.ROOT).contains(query)
                     && !CanvasText.objectName(entry).toLowerCase(UiMessages.locale()).contains(query)) continue;
@@ -911,6 +1023,7 @@ public final class EditorChromeShell implements AutoCloseable {
             } else if (controller.spawnEditMode() == EditorSpawnEditMode.RINGS) {
                 heading(text("editor.editor_hud.rings_1b0ieb"));
                 ui.paragraph(controller.selectionSummary());
+                lockButton(frame);
             } else {
                 switch (controller.depth()) {
                     case WORLD -> worldInspector(frame, level);
@@ -1039,6 +1152,31 @@ public final class EditorChromeShell implements AutoCloseable {
     }
 
     private void worldInspector(Frame frame, MutableLevel level) {
+        if (frame.controller().groundBrush().active()) groundInspector(frame); else regionAndBrush(frame, level);
+        cursorInspector(frame, level);
+        helpFooter(text("editor.desktop.world_help"));
+    }
+
+    /** The ground brush in hand: how large it is and whether steps become slopes. */
+    private void groundInspector(Frame frame) {
+        var brush = frame.controller().groundBrush();
+        var kit = sprites.kit();
+        heading(text("editor.ground.name"));
+        ui.paragraph(text("editor.ground.hint.mouse"));
+        ImGui.spacing();
+        kit.stepper("ground-size", text("editor.ground.prompt.size"), brush.size() + " / " + GroundBrush.LARGEST, brush.size() / (float) GroundBrush.LARGEST,
+                step -> frame.dispatch().accept(step > 0 ? Action.GROUND_LARGER : Action.GROUND_SMALLER));
+        ui.tooltip("[  ]");
+        if (brush.offersSlopes()) {
+            kit.toggle("ground-slopes", text("editor.ground.prompt.slopes"), brush.slopes(), () -> frame.dispatch().accept(Action.TOGGLE_GROUND_SLOPES));
+            ui.tooltip(withKey(text("editor.ground.action.slopes"), "N"));
+            ui.dimParagraph(text(brush.slopes() ? "editor.ground.status.slopes" : "editor.ground.status.ledges"));
+        }
+        if (ui.button(EditorIcons.CHECK, withKey(text("editor.canvas.prompt.done"), "G"), -1)) frame.dispatch().accept(Action.TOGGLE_GROUND_BRUSH);
+        kit.mark("ground-done");
+    }
+
+    private void regionAndBrush(Frame frame, MutableLevel level) {
         heading(text("editor.menu.group.region"));
         if (ui.button(withKey(Action.SELECT_REGION_CORNER))) frame.dispatch().accept(Action.SELECT_REGION_CORNER);
         for (Action action : List.of(Action.CLEAR_REGION, Action.COPY_REGION, Action.CUT_REGION, Action.PASTE_REGION,
@@ -1055,7 +1193,10 @@ public final class EditorChromeShell implements AutoCloseable {
         ui.dimParagraph(level.getBlockPixelSize() + " x " + pixels(level.getBlockPixelSize()));
         ui.dimParagraph(text("editor.desktop.paint_help"));
         ImGui.endGroup();
+    }
 
+    private void cursorInspector(Frame frame, MutableLevel level) {
+        LevelEditorController controller = frame.controller();
         heading(text("menu.trace_feedback.field.cursor"));
         var cursor = controller.worldCursor();
         int blockPx = level.getBlockPixelSize();
@@ -1080,7 +1221,15 @@ public final class EditorChromeShell implements AutoCloseable {
         if (ui.button(EditorIcons.PIPETTE, text("editor.desktop.use_as_brush"), -1)) controller.selectBlock(under);
         ImGui.endGroup();
         paintGround(controller);
-        helpFooter(text("editor.desktop.world_help"));
+    }
+
+    /** Keeps what is selected from being moved by mistake. */
+    private void lockButton(Frame frame) {
+        if (frame.controller().placementSelection().isEmpty()) return;
+        if (ui.button(EditorIcons.LOCK, withKey(text("editor.canvas.wheel.lock"), EditorCommandPalette.descriptor(Action.TOGGLE_LOCK).shortcut()), -1))
+            frame.dispatch().accept(Action.TOGGLE_LOCK);
+        sprites.kit().mark("lock");
+        ui.tooltip(text("editor.desktop.lock_tip"));
     }
 
     /** The ground pixel by pixel, at the cursor or at the chosen piece of a block. */
@@ -1321,6 +1470,7 @@ public final class EditorChromeShell implements AutoCloseable {
             if (ui.button(EditorIcons.MOVE, withKey(Action.MOVE_SELECTED_SPAWN_TO_CURSOR), -1)) frame.dispatch().accept(Action.MOVE_SELECTED_SPAWN_TO_CURSOR);
             if (ui.button(EditorIcons.ERASER, label(Action.DELETE_SPAWN), -1)) frame.dispatch().accept(Action.DELETE_SPAWN);
         }
+        lockButton(frame);
         helpFooter(text("editor.desktop.object_help"));
     }
 
@@ -1495,6 +1645,7 @@ public final class EditorChromeShell implements AutoCloseable {
         ghostAtlas.close();
         objectArt.close();
         stamps.close();
+        overview.close();
         sprites.close();
     }
 }

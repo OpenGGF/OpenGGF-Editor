@@ -73,7 +73,7 @@ final class TourCard {
         ui = host.ui();
         if (tour.isCelebrationVisible()) news(over, "celebration", text("editor.welcome.celebration.badge"), text("editor.welcome.celebration.title"),
                 text("editor.welcome.celebration.body"), Math.min(1, tour.celebrationFramesRemaining() / 30f), () -> queue.accept(tour::dismissCelebration));
-        else if (tour.isActive() && !alone) step(tour, over, false, covered ? null : spots.get(spot(tour.currentStep(), terrain, objects)), queue);
+        else if (tour.isActive() && !alone) step(tour, over, false, false, covered ? null : spots.get(spot(tour.currentStep(), terrain, objects)), queue);
         else if (last > 0) news(over, "done", "", text("editor.welcome.tour.completed"), "", Math.min(1, last / 30f), () -> last = 0);
         spots.clear();
     }
@@ -81,10 +81,11 @@ final class TourCard {
     /** The same card without anything to point at, for the page a step leads to; {@code top} keeps clear of what is below. */
     void draw(EditorGuidedTour tour, EditorChromeShell.Area over, boolean top, Consumer<Runnable> queue) {
         ui = host.ui();
-        step(tour, over, top, null, queue);
+        step(tour, over, top, true, null, queue);
     }
 
-    private void step(EditorGuidedTour tour, EditorChromeShell.Area over, boolean top, float[] target, Consumer<Runnable> queue) {
+    /** {@code there}: the page the step leads to is open. */
+    private void step(EditorGuidedTour tour, EditorChromeShell.Area over, boolean top, boolean there, float[] target, Consumer<Runnable> queue) {
         Step step = tour.currentStep();
         float width = Math.min(WIDTH, over.width() - 2 * GAP);
         if (width < 160) return;
@@ -99,7 +100,7 @@ final class TourCard {
         begin("##tour", x, y, width, glow);
         badge(text("editor.welcome.tour.badge", Map.of("step", String.valueOf(step.number()), "total", String.valueOf(tour.totalSteps()))), 1);
         heading(step.title());
-        ui.paragraph(tour.instruction(step, false, null));
+        ui.paragraph(words(tour, step, there));
         ImGui.dummy(0, 2);
         if (tour.canGoBack()) {
             if (ui.button(text("editor.welcome.tour.back"))) queue.accept(tour::previousStep);
@@ -115,6 +116,17 @@ final class TourCard {
         height = ImGui.getWindowHeight();
         end();
         if (target != null && !ImGui.isPopupOpen("", ImGuiPopupFlags.AnyPopup)) point(target, x, y, width, glow);
+    }
+
+    /** What to do, named as it is called in this window. {@code there}: the page the step leads to is open. */
+    static String words(EditorGuidedTour tour, Step step, boolean there) {
+        return switch (step) {
+            case PLACE_ENEMY -> text("editor.desktop.tour.enemy", Map.of("objects", text("editor.editor_hud.objects_2z9is")));
+            case DRAW_SPRITE -> there ? text("editor.desktop.tour.sprite_here") : text("editor.desktop.tour.sprite",
+                    Map.of("menu", text("editor.desktop.workspaces"), "studio", text("editor.host.sprite_studio_workspace")));
+            case SHARE_LEVEL -> text("editor.desktop.tour.share");
+            default -> tour.instruction(step, false, null);
+        };
     }
 
     /** A ring round the control and a line from the card to it. */

@@ -62,9 +62,15 @@ workspace offer those copies the next time.
   monitor holds, and a plain number where it does not.
 - **Stamps:** pieces of a level to place again, listed with pictures beside the blocks and
   objects. **K** keeps the selection as a stamp, a click hangs one from the cursor, and a right
-  click renames or deletes it.
-- **Toolbar:** terrain, objects or rings; front or back layer; the collision view; undo, redo,
-  save, share and playtest.
+  click renames or deletes it. Ready-made pieces of the game's own levels are listed first.
+- **Ground:** drag over the level to draw ground, and drag with the right button to take it away.
+  The editor picks the edges, slopes and filling from the level's own blocks.
+- **Whole level:** a small map of everything in the level. Click or drag in it to go there, or jump
+  to the start and the goal.
+- **Lock and hide:** a locked object or ring (**Ctrl+L**) cannot be moved or deleted by accident.
+  Objects and rings can be hidden while you work on what is behind them.
+- **Toolbar:** terrain, ground, objects or rings; front or back layer; the collision view; undo,
+  redo, save, share and playtest.
 
 ## Sprite Studio
 
@@ -84,6 +90,8 @@ double-clicking one of your sprites. It needs an open project and offers to make
   height and so on. An enemy can throw things or be a boss, a switch can open a way, and a
   maker sends out other sprites, which you choose by their pictures. Rarer settings are under
   **More settings**.
+- **Sounds:** choose what is heard when a sprite throws, bounces, breaks, talks and so on, or when
+  it is beaten. Press a sound to hear it, then take it. **No sound** keeps it quiet.
 - **Place in level** goes back to the level with the sprite ready to place.
 - **Delete** says which sprites use the one you are deleting and how many of it stand in the level.
 

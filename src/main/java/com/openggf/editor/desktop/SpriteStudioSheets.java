@@ -17,6 +17,8 @@ import com.openggf.editor.sprite.SpriteStudioText;
 import com.openggf.level.objects.creation.CreationBehaviour;
 import com.openggf.level.objects.creation.CreationDefinition;
 import com.openggf.level.objects.creation.CreationDefinition.Role;
+import com.openggf.level.objects.creation.CreationSound;
+import com.openggf.level.objects.creation.CreationSounds;
 import imgui.ImGui;
 import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiHoveredFlags;
@@ -37,7 +39,7 @@ import static com.openggf.i18n.UiMessages.text;
 
 /** The studio's other pages and sheets: starting a sprite, behaviours, canvas size, names and the cheat sheet. */
 final class SpriteStudioSheets {
-    private enum Sheet { NONE, SIZE, HELP, NAME, FILES, IMPORT, QUESTION }
+    private enum Sheet { NONE, SIZE, HELP, NAME, FILES, IMPORT, QUESTION, SOUND }
     /** A question with two answers, of which {@code no} is the safe one. Closing it answers neither. */
     private record Question(String title, String words, Icon icon, String yes, Runnable run, String no, Runnable otherwise) { }
 
@@ -64,6 +66,9 @@ final class SpriteStudioSheets {
     private Question question;
     /** Whether the keyboard is on the answer that goes ahead; the safe one comes first. */
     private boolean ahead;
+    /** The moment in the sprite's life whose sound is being chosen, and the sound heard last. */
+    private CreationBehaviour.Option moment;
+    private CreationSound heard;
     private final ImString message = new ImString(CreationBehaviour.MAX_MESSAGE * 4);
     private boolean writing;
     /** Whether the rarer settings of a behaviour are on show. */
@@ -272,9 +277,24 @@ final class SpriteStudioSheets {
             case TOGGLE -> kit.toggle(id, setting.label(), setting.on(), () -> session.behaviour(setting.step().apply(1)));
             case TEXT -> message(setting.label(), creation.behaviour());
             case SPRITE -> partner(id, setting, creation);
+            case SOUND -> sound(id, setting);
             default -> kit.stepper(id, setting.label(), setting.value(), setting.control() == SpriteStudioBehaviours.Control.NUMBER ? setting.fill() : -1,
                     by -> session.behaviour(setting.step().apply(by)));
         }
+    }
+
+    /** The sound of a moment by its name; a press opens everything it can be. */
+    private void sound(String id, SpriteStudioBehaviours.Setting setting) {
+        float width = ImGui.getContentRegionAvailX(), room = width - 44;
+        int label = ui.wrap(setting.label(), room).size(), rows = label + ui.wrap(setting.value(), room).size();
+        if (ImGui.invisibleButton("##" + id, width, rows * ui.linePitch() + 11)) sounds(setting.moment());
+        kit.mark("sound-" + setting.moment());
+        float x = ImGui.getItemRectMinX(), y = ImGui.getItemRectMinY(), words = ui.mirrored() ? x + 36 : x + 8;
+        var list = ImGui.getWindowDrawList();
+        StudioKit.plate(list, x, y, width, ImGui.getItemRectSizeY(), false, ImGui.isItemHovered());
+        ui.lines(list, words, y + 7, room, StudioKit.TEXT, setting.label());
+        ui.lines(list, words, y + 7 + label * ui.linePitch(), room, StudioKit.GOLD, setting.value());
+        kit.icon(list, Icon.SOUND, ui.mirrored() ? x + 19 : x + width - 19, y + ImGui.getItemRectSizeY() / 2, 2, 1);
     }
 
     /** Another sprite of the project to throw, send out or make appear: every one that can be, by its picture. */
@@ -339,6 +359,15 @@ final class SpriteStudioSheets {
         open(Sheet.SIZE);
     }
 
+    private void sounds(CreationBehaviour.Option at) {
+        var behaviour = shell.session().creation().behaviour();
+        moment = at;
+        heard = CreationSounds.chosen(behaviour, at);
+        // "No sound" stands there once, under the first of its two names.
+        if (heard == CreationSound.NONE && !SpriteStudioBehaviours.sounds(behaviour, at).contains(heard)) heard = CreationSound.USUAL;
+        open(Sheet.SOUND);
+    }
+
     void help() { if (sheet == Sheet.HELP) close(); else open(Sheet.HELP); }
 
     void rename(String title, String now, Consumer<String> done) {
@@ -381,7 +410,7 @@ final class SpriteStudioSheets {
         ui = kit.ui();
         ImGui.openPopup(POPUP);
         var viewport = ImGui.getMainViewport();
-        float w = Math.min(viewport.getSizeX() - 32, switch (sheet) { case SIZE -> 620; case HELP -> 1060; case FILES -> 720; case IMPORT -> 840; case QUESTION -> 480; default -> longest == MAX_PATH ? 720 : 420; }), tall = viewport.getSizeY() - 48;
+        float w = Math.min(viewport.getSizeX() - 32, switch (sheet) { case SIZE -> 620; case HELP -> 1060; case FILES -> 720; case IMPORT -> 840; case QUESTION -> 480; case SOUND -> 560; default -> longest == MAX_PATH ? 720 : 420; }), tall = viewport.getSizeY() - 48;
         ImGui.setNextWindowPos(viewport.getPosX() + viewport.getSizeX() / 2, viewport.getPosY() + viewport.getSizeY() / 2, 0, .5f, .5f);
         ImGui.setNextWindowSizeConstraints(w, 0, w, tall);
         ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 18, 16);
@@ -394,6 +423,7 @@ final class SpriteStudioSheets {
             case FILES -> text("editor.sprite_studio.import.choose");
             case IMPORT -> text("editor.sprite_studio.import.title");
             case QUESTION -> question.title();
+            case SOUND -> SpriteStudioText.moment(shell.session().creation().behaviour(), moment);
             default -> asked;
         };
         float top = ImGui.getCursorPosY(), right = ImGui.getCursorPosX() + ImGui.getContentRegionAvailX();
@@ -413,6 +443,7 @@ final class SpriteStudioSheets {
             case FILES -> imports.files(Math.min(420, tall - 200));
             case IMPORT -> imports.sheet(Math.min(420, tall - 90));
             case QUESTION -> answers();
+            case SOUND -> soundSheet();
             default -> nameSheet();
         }
         // A click beside a sheet puts it away, except while a name is being typed.
@@ -456,6 +487,54 @@ final class SpriteStudioSheets {
         Runnable answer = yes || !no && ahead ? question.run() : question.otherwise();
         close();
         kit.queue.accept(answer);
+    }
+
+    /** Everything the sprite can sound like at one moment. A press only plays it; the button below takes it. */
+    private void soundSheet() {
+        var session = shell.session();
+        var behaviour = session.creation().behaviour();
+        var sounds = SpriteStudioBehaviours.sounds(behaviour, moment);
+        ui.dimParagraph(text("editor.sprite_studio.sound.hint"));
+        int columns = 3, now = sounds.indexOf(heard), next = now, lines = 1;
+        float gap = 6, w = (float) Math.floor((ImGui.getContentRegionAvailX() - (columns - 1) * gap) / columns), room = w - 42;
+        for (var sound : sounds) lines = Math.max(lines, ui.wrap(SpriteStudioText.sound(behaviour, moment, sound), room).size());
+        float h = Math.max(StudioKit.WIDE, lines * ui.linePitch() + 13);
+        boolean picked = false;
+        ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, gap, gap);
+        for (int i = 0; i < sounds.size(); i++) {
+            String name = SpriteStudioText.sound(behaviour, moment, sounds.get(i));
+            if (i % columns != 0) ImGui.sameLine();
+            if (ImGui.invisibleButton("##sound" + i, w, h)) { next = i; picked = true; }
+            kit.mark("sound-" + sounds.get(i));
+            boolean on = i == now, hot = ImGui.isItemHovered();
+            float x = ImGui.getItemRectMinX(), y = ImGui.getItemRectMinY();
+            var list = ImGui.getWindowDrawList();
+            StudioKit.plate(list, x, y, w, h, on, hot);
+            kit.icon(list, Icon.SOUND, ui.mirrored() ? x + w - 18 : x + 18, y + h / 2, 2, on || hot ? 1 : .55f);
+            float height = ui.wrap(name, room).size() * ui.linePitch() - 4;
+            ui.lines(list, ui.mirrored() ? x + 8 : x + 34, y + (h - height) / 2, room, on || hot ? StudioKit.TEXT : EditorChromeTheme.TEXT_DIM, name);
+        }
+        ImGui.popStyleVar();
+        if (!opening && !picked) {
+            next += (ImGui.isKeyPressed(ImGuiKey.RightArrow) ? 1 : 0) - (ImGui.isKeyPressed(ImGuiKey.LeftArrow) ? 1 : 0)
+                    + (ImGui.isKeyPressed(ImGuiKey.DownArrow) ? columns : 0) - (ImGui.isKeyPressed(ImGuiKey.UpArrow) ? columns : 0);
+            if (next < 0 || next >= sounds.size()) next = now;
+            picked = next != now || ImGui.isKeyPressed(ImGuiKey.Space, false);
+        }
+        if (picked) {
+            heard = sounds.get(next);
+            var played = SpriteStudioBehaviours.withSound(behaviour, moment, heard);
+            var at = moment;
+            kit.queue.accept(() -> shell.workspace().host().hear(played, at));
+        }
+        ImGui.dummy(0, 2);
+        String take = text("editor.sprite_studio.sound.take");
+        float button = kit.wideWidth(null, take) + 24;
+        ImGui.setCursorPosX(ImGui.getCursorPosX() + ImGui.getContentRegionAvailX() - button);
+        if (!kit.wide("take-sound", null, take, button, true) && (opening || !ImGui.isKeyPressed(ImGuiKey.Enter, false))) return;
+        var taken = SpriteStudioBehaviours.withSound(behaviour, moment, heard);
+        kit.queue.accept(() -> session.behaviour(taken));
+        close();
     }
 
     private void sizeSheet() {

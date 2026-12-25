@@ -70,7 +70,7 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
         if (files == null) files = new NativeFiles(memory);
         host.init(framebufferScale, memory.layout(), false);
         imgui.ImGui.setAssertCallback(new EditorFault(engine::rescue, () -> memory.layout("")));
-        shell = new EditorChromeShell(host);
+        shell = new EditorChromeShell(host, memory);
         stageplayShell = new StageplayChromeShell(host);
         stageplayForm = new StageplayFormView(host);
         spriteStudio = new SpriteStudioShell(host, files, memory);
@@ -230,6 +230,9 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
 
     @Override
     public boolean update(InputHandler input) {
+        // Recovery copies are kept on every page; only the level view says so each time.
+        if (ownsWelcomeTick() && !isStroking() && engine.controller() != null && engine.controller().projects() != null)
+            engine.controller().projects().tickWelcome(engine.controller().editGeneration(), false);
         if (files.waiting() && !veiled) host.letGo();
         veiled = files.waiting();
         if (files.tick(input) || guides(input)) return true;
@@ -240,7 +243,7 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
             // The tick that leaves is the studio's too: its last key must not reach the level.
             return true;
         }
-        if (shell != null) shell.sprites().tick();
+        if (shell != null) shell.tick(engine.controller());
         boolean wasStageplay = stageplayActive();
         boolean nativeForm = wasStageplay && handlesMenu(engine.stageplay().menu());
         menuController = MenuInput.controller(input);
@@ -467,6 +470,21 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
 
     @Override
     public boolean showStamps() { return shell != null && !stageplayActive() && !studioActive() && shell.showStamps(); }
+
+    @Override
+    public boolean showOverview() { return shell != null && !stageplayActive() && !studioActive() && shell.showOverview(engine.controller()); }
+
+    @Override
+    public boolean ownsWelcomeTick() { return active && (studioActive() || stageplayActive()); }
+
+    /** A drag in the level or in a drawing goes on; a copy of the work waits until it is done. */
+    @Override
+    public boolean isStroking() {
+        if (!active || engine == null) return false;
+        if (studioActive()) return spriteStudio.stroking();
+        var controller = engine.controller();
+        return controller != null && (controller.canvas().active() || controller.groundBrush().drawing());
+    }
 
     @Override
     public void finishPendingEdits() { if (spriteStudio != null) spriteStudio.finishPendingEdits(); }

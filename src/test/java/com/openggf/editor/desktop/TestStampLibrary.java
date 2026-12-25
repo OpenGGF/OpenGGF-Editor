@@ -2,7 +2,11 @@ package com.openggf.editor.desktop;
 
 import com.openggf.editor.EditorInputHandler.Action;
 import com.openggf.editor.EditorSpawnEditMode;
+import com.openggf.editor.project.EditorProjectWorkspace;
+import com.openggf.editor.stamp.ReadyPieces;
+import com.openggf.game.internal.ReadyMadePieces;
 import com.openggf.game.session.EditorCursorState;
+import com.openggf.game.sonic2.Sonic2GameModule;
 import com.openggf.i18n.UiMessages;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -10,7 +14,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+
 import static org.junit.jupiter.api.Assertions.*;
+import static org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_RIGHT;
 
 /** Stamps in the desktop level editor: kept, chosen by picture and placed. */
 @EnabledOnOs(OS.LINUX)
@@ -75,5 +83,34 @@ class TestStampLibrary {
         assertFalse(bench.shows("stamp-Ledge"));
         bench.click("stamps");
         assertTrue(bench.shows("stamp-Ledge"));
+    }
+
+    @Test void piecesOfTheGameStandBesideTheCreatorsOwn() throws Exception {
+        assertFalse(bench.shows("ready-Hill"));
+        var places = List.of(new ReadyMadePieces.Place(ReadyMadePieces.Kind.HILL, 0, 4, 3, 2, 2));
+        var collector = new ReadyPieces.Collector(new Sonic2GameModule(), 2, places);
+        collector.read(0, bench.document.level());
+        teach(collector.pieces());
+        bench.click("stamps");
+        assertTrue(bench.shows("stamp-Wall"));
+        bench.reach("ready-Hill", "stamp-Wall");
+        bench.click("ready-Hill", GLFW_MOUSE_BUTTON_RIGHT);
+        bench.frames(2);
+        assertNull(bench.controller.placingStamp(), "The game's own pieces have nothing to rename or delete");
+        bench.click("ready-Hill");
+        assertEquals("Hill", bench.controller.placingStamp().name());
+        assertEquals(1, bench.controller.shelf().act(bench.controller.placingStamp()));
+        bench.controller.setWorldCursor(new EditorCursorState(900, 128));
+        bench.controller.commitPastePreview();
+        assertEquals(1, bench.document.level().getMap().getValue(0, 7, 1));
+    }
+
+    /** What a project learns from the game while it opens; there is no game here. */
+    private void teach(ReadyPieces pieces) throws Exception {
+        var made = Class.forName("com.openggf.editor.project.ZoneLessons").getDeclaredConstructors()[0];
+        made.setAccessible(true);
+        var field = EditorProjectWorkspace.class.getDeclaredField("lessons");
+        field.setAccessible(true);
+        field.set(bench.controller.projects(), made.newInstance(null, null, CompletableFuture.completedFuture(null), pieces));
     }
 }
