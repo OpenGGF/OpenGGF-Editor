@@ -45,6 +45,8 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
     private static final int WIDE = 1280, HIGH = 720;
     private boolean madeRoom;
     private boolean veiled;
+    /** The visit to the studio and the count of the editor's messages when it was last looked at. */
+    private int studioVisit, statusSeen;
     private boolean viewportOverridden;
     /** Room for the level and for the scene, as the last frame left it. */
     private EditorChromeShell.Area canvas, stage;
@@ -136,12 +138,15 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
                 && engine.controller().currentLevel() != null && engine.controller().depth() == EditorHierarchyDepth.WORLD;
     }
 
-    /** The whole of the area but for a strip below, at the size that shows about as much of the level as the game does. */
+    /**
+     * The whole of the area but for a strip below, at the size that shows about as much of the level as the game does
+     * from top to bottom. A panel that is dragged wider hides a piece of the level; it does not make it smaller.
+     */
     static EditorCanvasNavigation.Frame levelFrame(EditorChromeShell.Area area, float strip, float sx, float sy, int windowHeight) {
         int x = Math.round(area.x() * sx), y = Math.round(area.y() * sy);
         int width = Math.max(1, Math.round((area.x() + area.width()) * sx) - x);
         int height = Math.max(1, Math.round((area.y() + area.height() - strip) * sy) - y);
-        return new EditorCanvasNavigation.Frame(windowHeight, x, y, width, height, Math.max(1, Math.min(width / 300, height / 220)), 0, 0, 0);
+        return new EditorCanvasNavigation.Frame(windowHeight, x, y, width, height, Math.max(1, Math.min(width / 160, height / 220)), 0, 0, 0);
     }
 
     @Override
@@ -231,6 +236,7 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
         if (studioActive()) {
             while (!pending.isEmpty()) pending.removeFirst().run();
             spriteStudio.update(input);
+            repeatStatus();
             // The tick that leaves is the studio's too: its last key must not reach the level.
             return true;
         }
@@ -254,6 +260,16 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
         if (controller == null || controller.currentLevel() == null || !controller.pictures().paintsGround()) return false;
         controller.pictures().paintGround();
         return true;
+    }
+
+    /** The studio hides the status bar, so it says itself what became of saving and the like. */
+    private void repeatStatus() {
+        var controller = engine.controller();
+        if (controller == null) return;
+        int visit = engine.spriteStudio().visits();
+        if (visit == studioVisit && controller.statusCount() != statusSeen) spriteStudio.say(controller.statusText());
+        studioVisit = visit;
+        statusSeen = controller.statusCount();
     }
 
     private EditorGuidedTour tour() {
@@ -295,8 +311,32 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
         var most = window.availableClientSize();
         int width = Math.max(size.width(), most.width() > 0 ? Math.min(WIDE, most.width()) : WIDE);
         int height = Math.max(size.height(), most.height() > 0 ? Math.min(HIGH, most.height()) : HIGH);
-        if (width != size.width() || height != size.height()) window.resize(width, height);
+        if (width == size.width() && height == size.height()) return;
+        window.resize(width, height);
+        stayInTheMiddle(size, width, height);
     }
+
+    /** Wayland grows a window around its middle. Everywhere else its top left corner stays, so that has to move out. */
+    private static void stayInTheMiddle(HostWindow.Size before, int width, int height) {
+        long window = GLFW.glfwGetCurrentContext();
+        if (window == 0 || GLFW.glfwGetPlatform() == GLFW.GLFW_PLATFORM_WAYLAND) return;
+        int[] x = new int[1], y = new int[1], left = new int[1], top = new int[1], right = new int[1], bottom = new int[1];
+        GLFW.glfwGetWindowPos(window, x, y);
+        GLFW.glfwGetWindowFrameSize(window, left, top, right, bottom);
+        var monitors = GLFW.glfwGetMonitors();
+        for (int i = 0; monitors != null && i < monitors.limit(); i++) {
+            int[] areaX = new int[1], areaY = new int[1], wide = new int[1], high = new int[1];
+            GLFW.glfwGetMonitorWorkarea(monitors.get(i), areaX, areaY, wide, high);
+            int middleX = x[0] + before.width() / 2 - areaX[0], middleY = y[0] + before.height() / 2 - areaY[0];
+            if (middleX < 0 || middleY < 0 || middleX >= wide[0] || middleY >= high[0]) continue;
+            GLFW.glfwSetWindowPos(window, corner(x[0], width - before.width(), areaX[0] + left[0], areaX[0] + wide[0] - right[0] - width),
+                    corner(y[0], height - before.height(), areaY[0] + top[0], areaY[0] + high[0] - bottom[0] - height));
+            return;
+        }
+    }
+
+    /** Where a side that was at {@code at} begins once the window has grown, no nearer the edges of the screen than these. */
+    static int corner(int at, int grown, int first, int last) { return Math.clamp(at - grown / 2, first, Math.max(first, last)); }
 
     @Override
     public boolean mouseMove(double x, double y) {

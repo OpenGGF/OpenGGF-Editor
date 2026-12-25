@@ -137,6 +137,13 @@ class TestSpriteLibrary {
         assertEquals(1, asked.size());
     }
 
+    @Test void aWindowThatGrowsStaysInTheMiddleAndOnTheScreen() {
+        assertEquals(320, ImGuiEditorChrome.corner(640, 640, 0, 1280));
+        assertEquals(10, ImGuiEditorChrome.corner(100, 640, 10, 1280), "Not past the left edge");
+        assertEquals(1280, ImGuiEditorChrome.corner(1800, 640, 0, 1280), "Nor past the right one");
+        assertEquals(30, ImGuiEditorChrome.corner(100, 640, 30, -200), "The title bar stays in reach on a small screen");
+    }
+
     @Test void theMenuOffersNoWorkspaceItCannotShow() {
         var palette = com.openggf.editor.EditorCommandPalette.forController(bench.controller);
         palette.setWorkspaceCommands(List.of(new HostCommand(UiMessages.text("editor.host.route_tapes_workspace"), "", () -> fail("Nothing would open")),

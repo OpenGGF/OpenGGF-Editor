@@ -1470,6 +1470,7 @@ public final class EditorChromeShell implements AutoCloseable {
                     closeCommandPalette();
                     command.action().run();
                 }
+                sprites.kit().mark("command-" + command.label());
                 shown++;
             }
             ImGui.endChild();

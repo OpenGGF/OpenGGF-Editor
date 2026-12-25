@@ -280,6 +280,15 @@ class TestSpriteStudio {
         assertEquals("Emil", bench.session().creation().name());
     }
 
+    @Test void theButtonTakesTheNameAsItStands() {
+        start("snail");
+        bench.click("rename");
+        bench.frames(4);
+        bench.type("Emil");
+        bench.click("accept");
+        assertEquals("Emil", bench.session().creation().name());
+    }
+
     @Test void nothingChangesOutOfSightOnTheBehaviourPage() {
         start("snail");
         var session = bench.session();

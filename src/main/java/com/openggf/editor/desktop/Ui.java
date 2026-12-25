@@ -5,6 +5,8 @@ import imgui.ImDrawList;
 import imgui.ImFont;
 import imgui.ImGui;
 import imgui.flag.ImGuiCol;
+import imgui.flag.ImGuiInputTextFlags;
+import imgui.flag.ImGuiKey;
 import imgui.type.ImString;
 
 /**
@@ -355,9 +357,15 @@ final class Ui {
 
     // ---------------------------------------------------------------- typing
 
+    /**
+     * A line to type in. With {@code EnterReturnsTrue} it answers only to Enter, as in ImGui; but there imgui-java also
+     * keeps what is typed to itself until then, so a list could not follow the letters and a button would miss them.
+     */
     boolean input(String id, ImString value, String hint, int flags) {
+        boolean enter = (flags & ImGuiInputTextFlags.EnterReturnsTrue) != 0;
         float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY(), room = ImGui.calcItemWidth();
-        boolean changed = TypedText.input(text, id, value, flags);
+        boolean changed = TypedText.input(text, id, value, flags & ~ImGuiInputTextFlags.EnterReturnsTrue);
+        if (enter) changed = ImGui.isItemDeactivated() && (ImGui.isKeyPressed(ImGuiKey.Enter, false) || ImGui.isKeyPressed(ImGuiKey.KeypadEnter, false));
         if (value.get().isEmpty() && !ImGui.isItemActive()) at(ImGui.getWindowDrawList(), x + ImGui.getStyle().getFramePaddingX(),
                 y + ImGui.getStyle().getFramePaddingY(), room - 2 * ImGui.getStyle().getFramePaddingX(),
                 ImGui.getColorU32(ImGuiCol.TextDisabled), hint);

@@ -1,5 +1,6 @@
 package com.openggf.editor.desktop;
 
+import com.openggf.editor.EditorCommandPalette;
 import com.openggf.editor.EditorFocusRegion;
 import com.openggf.editor.EditorInputHandler.Action;
 import com.openggf.editor.EditorPictures;
@@ -176,6 +177,9 @@ class TestEditorWindow {
         assertEquals(1280, twice.width());
         assertEquals(960, twice.height());
         assertEquals(4, twice.scale());
+        var narrower = ImGuiEditorChrome.levelFrame(new EditorChromeShell.Area(260, 50, 480, 500), 20, 2, 2, 1440);
+        assertEquals(4, narrower.scale(), "A wider panel leaves the level as large as it was");
+        assertEquals(1, ImGuiEditorChrome.levelFrame(new EditorChromeShell.Area(260, 50, 100, 500), 20, 2, 2, 1440).scale());
     }
 
     @Test void redoIsOnlyOfferedWhenThereIsSomethingToRedo() {
@@ -194,6 +198,32 @@ class TestEditorWindow {
         assertEquals(1, redone[0]);
         bench.click("redo");
         assertEquals(1, redone[0]);
+    }
+
+    @Test void theListOfCommandsFollowsWhatIsTyped() {
+        var done = new ArrayList<Action>();
+        bench.actions = done::add;
+        String undo = EditorCommandPalette.descriptor(Action.UNDO).label(), redo = EditorCommandPalette.descriptor(Action.REDO).label();
+        bench.key(GLFW_KEY_F1, 0);
+        bench.frames(2);
+        assertTrue(bench.shows("command-" + undo) && bench.shows("command-" + redo));
+        bench.type(redo.toLowerCase(java.util.Locale.ROOT));
+        assertTrue(bench.shows("command-" + redo));
+        assertFalse(bench.shows("command-" + undo));
+        bench.key(GLFW_KEY_ENTER, 0);
+        bench.frames(2);
+        assertEquals(List.of(Action.REDO), done);
+        assertFalse(bench.shows("command-" + redo), "The list has done its work");
+    }
+
+    @Test void theStudioSaysWhatTheStatusBarWouldHaveSaid() {
+        bench.controller.setStatus("Long ago");
+        bench.workspace.activate();
+        bench.frames(3);
+        assertEquals("", bench.chrome.spriteStudio().said(), "That was before");
+        bench.controller.setStatus("Saved Hill");
+        bench.frames(2);
+        assertEquals("Saved Hill", bench.chrome.spriteStudio().said());
     }
 
     @Test void theKeyOnTheGroundButtonOpensTheGround() {
