@@ -45,7 +45,7 @@ class TestStageplayRouteOverlayPictures {
             boot.setBootToTitle(true); boot.boot(Path.of(System.getProperty("sonic2.rom.path")),0,0);
             GameServices.configuration().setSessionOverride(SonicConfiguration.SONIC_2_ROM,System.getProperty("sonic2.rom.path"));
             try (var session=new StageplayEditorSession(GameServices::module,RomManager.getInstance(),AudioManager.getInstance());
-                 var chrome=new ImGuiEditorChrome(); var modal=new com.openggf.editor.project.EditorProjectMenuRenderer(); var video=new Video(output.resolve("desktop-route-overlay.mp4"))) {
+                 var chrome=new ImGuiEditorChrome(new DesktopMemory(null), new FileWindows()); var modal=new com.openggf.editor.project.EditorProjectMenuRenderer(); var video=new Video(output.resolve("desktop-route-overlay.mp4"))) {
                 var workspace=new StageplayWorkspace(new StageplayWorkspace.Host() {
                     public StageplayDocument initialDocument(){return source;}
                     public Path initialAssetRoot(){return output;}
@@ -92,16 +92,20 @@ class TestStageplayRouteOverlayPictures {
                     draw(chrome,session,workspace);
                     glViewport(0,0,WIDTH,HEIGHT);
                     int menuWidth=Math.round(WIDTH*224f/HEIGHT);
-                    if(!chrome.handlesMenu(workspace.menu())) modal.render(workspace.menu(),new org.joml.Matrix4f().ortho2D(0,menuWidth,0,224).get(new float[16]),menuWidth);
+                    if(!chrome.handlesMenu(workspace.menu())) modal.render(workspace.menu(),PictureProjection.menu(menuWidth),menuWidth);
                     video.frame(i==0?output.resolve("desktop-motion-settings.png"):null);
                 }
                 workspace.menu().submit();assertNull(workspace.menu().error());
                 await(workspace,session,StageplayRouteJob.Phase.READY);
                 var success=session.pollRoute().result();
-                assertTrue(success.success(),success.message());
-                assertTrue(success.commands().stream().noneMatch(c->c.kind()==PuppetCommandKind.JUMP),"The Walk rehearsal must stay grounded");
-                assertEquals(1,success.commands().stream().filter(c->c.kind()==PuppetCommandKind.MOVE_TO).count(),"A walk uses one destination");
                 Files.writeString(output.resolve("desktop-success-result.json"),StageplayRouteProtocol.encodeResult(success));
+                assertTrue(success.success(),success.message());
+                // The engine hands a player route over as the controller rows it replayed, not as commands.
+                assertTrue(success.commands().isEmpty(),"A player route carries no puppet commands");
+                assertNotNull(success.track(),"A player route carries its input track");
+                assertTrue(success.track().rows().stream().map(row->row.split(" ",2)[1]).allMatch(java.util.Set.of("-","L","R")::contains),
+                        "The Walk rehearsal only steers left and right: "+success.track().rows());
+                assertTrue(success.path().getLast().grounded(),"The Walk rehearsal must end on the ground");
                 StageplayStore.write(output.resolve("desktop-source.stageplay"),source);
                 assertNotNull(workspace.routeOverlay()); assertFalse(workspace.routeOverlay().applied());
                 assertEquals("Route proposed",workspace.routeOverlay().title());
@@ -141,13 +145,15 @@ class TestStageplayRouteOverlayPictures {
                 plan(workspace,"400","300","8");
                 await(workspace,session,StageplayRouteJob.Phase.FAILED);
                 var failed=session.pollRoute().result();
-                assertFalse(failed.success());assertFalse(failed.path().isEmpty(),failed.message());
+                assertFalse(failed.success());
+                // A search that ran out of work never walked the actor, so there is only a goal to show.
+                assertTrue(failed.path().isEmpty(),failed.message());
                 assertEquals("Route search limit reached.",workspace.status());
                 assertTrue(workspace.routeOverlay().reason().contains("Reachability is still unknown"));
                 Files.writeString(output.resolve("desktop-failed-result.json"),StageplayRouteProtocol.encodeResult(failed));
                 workspace.invoke(StageplayWorkspace.Action.ROUTE_HELPER);
                 draw(chrome,session,workspace);glViewport(0,0,WIDTH,HEIGHT);
-                if(!chrome.handlesMenu(workspace.menu())) modal.render(workspace.menu(),new org.joml.Matrix4f().ortho2D(0,WIDTH*224f/HEIGHT,0,224).get(new float[16]),Math.round(WIDTH*224f/HEIGHT));
+                if(!chrome.handlesMenu(workspace.menu())) modal.render(workspace.menu(),PictureProjection.menu(WIDTH*224f/HEIGHT),Math.round(WIDTH*224f/HEIGHT));
                 video.frame(output.resolve("desktop-route-failed-menu.png"));
                 workspace.menu().close();
                 for(int i=0;i<60;i++){draw(chrome,session,workspace);video.frame(i==0?output.resolve("desktop-failed.png"):null);}
@@ -159,16 +165,16 @@ class TestStageplayRouteOverlayPictures {
                 input.handleKeyEvent(org.lwjgl.glfw.GLFW.GLFW_KEY_E,org.lwjgl.glfw.GLFW.GLFW_PRESS);input.refreshLogicalSnapshot();workspace.tick(input);input.update();
                 input.handleKeyEvent(org.lwjgl.glfw.GLFW.GLFW_KEY_E,org.lwjgl.glfw.GLFW.GLFW_RELEASE);input.update();
                 for(int i=0;i<40;i++){
-                    if(i<20)workspace.moveCamera(-16,-2,1);
+                    if(i<20)workspace.moveCamera(20,-32,1);
                     draw(chrome,session,workspace);video.frame(i==25?output.resolve("desktop-pan-zoom.png"):null);
                 }
-                var terminal=path.getLast();var view=workspace.previewFrame().camera();
-                float markerX=StageplayRouteOverlay.screenX(terminal.x(),view,source.width(),0,source.width());
-                float markerY=StageplayRouteOverlay.screenY(terminal.y(),view,source.height(),0,source.height());
-                assertTrue(markerX>0 && markerX<source.width() && markerY>60 && markerY<source.height(),"Keep the failed endpoint in view after zoom/pan");
+                var goal=failed.request();var view=workspace.previewFrame().camera();
+                float markerX=StageplayRouteOverlay.screenX(goal.targetX(),view,source.width(),0,source.width());
+                float markerY=StageplayRouteOverlay.screenY(goal.targetY(),view,source.height(),0,source.height());
+                assertTrue(markerX>0 && markerX<source.width() && markerY>60 && markerY<source.height(),"Keep the failed goal in view after zoom/pan: "+markerX+","+markerY);
                 assertEquals(path,workspace.routeOverlay().path());
                 assertEquals(GL_NO_ERROR,glGetError());
-                System.out.println("ROUTE_EVIDENCE success samples="+success.path().size()+" commands="+success.commands().size()
+                System.out.println("ROUTE_EVIDENCE success samples="+success.path().size()+" rows="+success.track().rows().size()
                         +" failure="+failed.status()+" failureSamples="+failed.path().size()+" frames=600");
             }
         }

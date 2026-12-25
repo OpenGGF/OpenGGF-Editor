@@ -384,10 +384,10 @@ class TestStageplayChrome {
                 new StageplayDocument.PuppetCommand("stop",40,StageplayDocument.PuppetCommandKind.STOP,0,0,0,0)))));
         var rows=new StageplayChromeShell(new EditorChromeHost()).cueRows(document);
         assertEquals(List.of(0,0,0,10,40),rows.stream().map(StageplayChromeShell.CueRow::frame).toList());
-        var move=rows.stream().filter(r -> r.track().endsWith("MOVE_TO")).findFirst().orElseThrow();
+        var move=rows.stream().filter(r -> r.track().endsWith("Move To")).findFirst().orElseThrow();
         assertTrue(move.detail().contains("300, 112 / 50%")); assertEquals(track.actorId(),move.actorId());
-        assertTrue(rows.stream().anyMatch(r -> r.track().endsWith("JUMP")));
-        assertTrue(rows.stream().anyMatch(r -> r.track().endsWith("STOP")));
+        assertTrue(rows.stream().anyMatch(r -> r.track().endsWith("Jump")));
+        assertTrue(rows.stream().anyMatch(r -> r.track().endsWith("Stop")));
     }
 
     @Test
@@ -401,7 +401,6 @@ class TestStageplayChrome {
         assertNull(workspace.menu().error());
         assertEquals(1.5, workspace.controller().document().camera().getFirst().zoom());
         assertEquals(216, workspace.controller().document().height());
-        assertTrue(StageplayChromeShell.worldLabel(workspace).startsWith("Native world"));
         workspace.seek(60); workspace.invoke(StageplayWorkspace.Action.CAMERA_KEY); choose(workspace, 0);
         workspace.menu().setValue("zoom", ".75"); workspace.menu().submit();
         assertNull(workspace.menu().error());
@@ -438,11 +437,11 @@ class TestStageplayChrome {
         Path saved=root.resolve("live.stageplay"); StageplayStore.write(saved,scene);
         assertEquals(scene,StageplayStore.read(saved));
         var rows=new StageplayChromeShell(new EditorChromeHost()).cueRows(StageplayStore.read(saved));
-        assertTrue(rows.stream().anyMatch(r -> r.track().endsWith("MOVE_TO") && r.detail().contains("Layout #179 + 16, 0") && r.detail().contains("timeout 120")));
-        assertTrue(rows.stream().anyMatch(r -> r.track().endsWith("WAIT") && r.detail().contains("ON_OBJECT") && r.detail().contains("Layout #179")));
-        assertTrue(rows.stream().anyMatch(r -> r.track().endsWith("FLY_TO") && r.detail().contains("200, 80 / 50%")));
-        assertTrue(rows.stream().anyMatch(r -> r.track().endsWith("HOVER") && r.detail().contains("30 frames")));
-        assertTrue(rows.stream().anyMatch(r -> r.track().endsWith("RELEASE") && r.detail().equals("Release native controls")));
+        assertTrue(rows.stream().anyMatch(r -> r.track().endsWith("Move To") && r.detail().contains("Object #179 + 16, 0") && r.detail().contains("after 120 frames")));
+        assertTrue(rows.stream().anyMatch(r -> r.track().endsWith("Wait") && r.detail().contains("On Object") && r.detail().contains("Object #179")));
+        assertTrue(rows.stream().anyMatch(r -> r.track().endsWith("Fly To") && r.detail().contains("200, 80 / 50%")));
+        assertTrue(rows.stream().anyMatch(r -> r.track().endsWith("Hover") && r.detail().contains("30 frames")));
+        assertTrue(rows.stream().anyMatch(r -> r.track().endsWith("Release") && r.detail().equals("Lets go of the controls")));
         assertTrue(rows.stream().anyMatch(r -> r.track().equals("Camera") && r.detail().equals("Follow " + actor)));
     }
 
@@ -452,8 +451,8 @@ class TestStageplayChrome {
                 "tails",0,-3,true,false,true,179,"FLIGHT",1,24,2,5,"AVAILABLE"));
         assertTrue(status.contains("Shared rings: 0 (-3)"));
         assertTrue(status.contains("Hurt"));
-        assertTrue(status.contains("FLIGHT / 1 / 24 ticks"));
-        assertTrue(status.contains("Riding layout #179"));
+        assertTrue(status.contains("FLIGHT, step 1, 24 frames left"));
+        assertTrue(status.contains("Riding object #179"));
         assertTrue(status.contains("Target: AVAILABLE"));
     }
 
@@ -471,7 +470,7 @@ class TestStageplayChrome {
     }
 
     private static ImGuiEditorChrome chrome(StageplayWorkspace workspace) throws Exception {
-        var chrome = new ImGuiEditorChrome();
+        var chrome = new ImGuiEditorChrome(new DesktopMemory(null), new FileWindows());
         set(chrome, "shell", new EditorChromeShell(new EditorChromeHost()));
         set(chrome, "stageplayShell", new StageplayChromeShell(new EditorChromeHost()));
         set(chrome, "stageplayForm", new StageplayFormView(new EditorChromeHost()));

@@ -45,6 +45,27 @@ final class EditorIcons {
     static final String GEM = "";
     static final String MOUNTAIN = "";
     static final String UP_FROM_LINE = "";
+    static final String PAUSE = "";
+    static final String STOP = "";
+    static final String CHEVRON_LEFT = "";
+    static final String COPY = "";
+    static final String SCISSORS = "";
+    static final String CLIPBOARD = "";
+    static final String TRASH = "";
+    static final String USER = "";
+    static final String VIDEO = "";
+    static final String FILM = "";
+    static final String MAP_PIN = "";
+    static final String FLAG = "";
+    static final String LOCK = "";
+    static final String ZOOM_IN = "";
+    static final String ZOOM_OUT = "";
+    static final String MAXIMIZE = "";
+    static final String IMAGE_PLUS = "";
+    static final String SHARE = "";
+    static final String REPEAT = "";
+    static final String SKIP_BACK = "";
+    static final String SKIP_FORWARD = "";
 
     private EditorIcons() {
     }
