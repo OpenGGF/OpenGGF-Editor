@@ -10,7 +10,7 @@ A desktop level and scene editor for [OpenGGF](https://github.com/OpenGGF/OpenGG
 OpenGGF keeps its own in-engine editor, designed for controllers and the game's look. This
 project is the mouse-and-keyboard desktop editor: a menu bar, a toolbar, docked library and
 inspector panels, a status bar and a searchable command palette, all drawn at window
-resolution around the level, which stays at a crisp integer scale.
+resolution. The level fills the room between them, always at whole pixels.
 
 It is not a fork. The editor runs the OpenGGF engine as a library and plugs in through the
 engine's `EditorWindowChrome` extension point. Every edit goes through the engine's editor
@@ -38,7 +38,21 @@ in OpenGGF.
   engine's language setting while it is open.
 
 Around the level are a menu bar, a toolbar, a library on the left, an inspector on the right
-and a status bar. **F1** opens a searchable list of every command.
+and a status bar. **F1** opens a searchable list of every command, and **F** hides everything but the
+level and the menus. Panels can be dragged to other places and sizes. They are still there next time;
+**View → Reset layout** puts them back.
+
+**The first session** is a short tour. With your first project a card walks you through painting,
+placing an enemy, drawing a sprite, playtesting, saving and sharing, and points at the button for each
+step. Skip a step with **Alt+Right**, go back with **Alt+Left**, or hide the tour. The **Help** menu
+brings it back.
+
+**Files** are chosen in your computer's own file window, which begins in the folder you used last. On a
+computer without one the editor's own page opens instead.
+
+**If something breaks** inside the editor, it first writes a recovery copy of your project and your
+Stageplay scene, and then closes with a page that says so. The project hub and the Stageplay
+workspace offer those copies the next time.
 
 - **Library:** blocks, chunks and patterns can be found by number and shown larger or
   smaller. The object list starts with your own sprites, followed by the game's objects
@@ -61,8 +75,8 @@ double-clicking one of your sprites. It needs an open project and offers to make
 - **Draw:** pencil, eraser, fill, lines, rectangles, ellipses, selection, mirror drawing and a
   touch area. The wheel zooms, the middle button or Space moves the picture.
 - **Colours:** fifteen to a palette and clear, set in the eight steps a Genesis has. Sprites can share
-  a palette; the studio then asks whether a change is for this sprite or for all of them. One click
-  makes a row of shades between two colours.
+  a palette; the studio then asks whether a change is for this sprite or for all of them, before
+  anything changes. One click makes a row of shades between two colours.
 - **Animate:** drag frames into order or up into an animation, set how long each step
   shows, and give a sprite separate pictures for resting, moving, acting, getting hit and
   being beaten.
@@ -75,18 +89,18 @@ double-clicking one of your sprites. It needs an open project and offers to make
 
 **Pictures in and out:** Ctrl+O brings in a PNG or a shared sprite, and so does dropping the file
 onto the window. You see what it becomes first, and can add it as a new sprite or into the open
-one. Save a picture, a sheet of all frames, or a sprite file for a friend. The studio never writes
-over a file that is already there.
+one. Save a picture, a sheet of all frames, or a sprite file for a friend. A file that is already
+there is only replaced when you say so.
 
 **Change how things look** (Ctrl+L) lists the characters and objects of the game. Draw over their
 poses, change their colours, hold **A** to see the original, and put back one pose or all of them.
 With a monitor or enemy chosen in the level, the button in the inspector goes straight to it.
 
-**Paint the ground** is in the **Workspaces** menu and in the inspector, and opens the spot under
-the cursor. **Picture** draws with the level's own colours. **Shape** is what the player stands on:
-put down a ready slope, drag the edge of the ground by hand, or let the shape follow the picture.
-A small ball shows which way it would roll. Choose whether a change counts **only here** or
-**everywhere** the same piece is used. Undo works in the level too.
+**Paint the ground** is in the **Workspaces** menu and in the inspector, or press **D**. It opens
+the spot under the cursor. **Picture** draws with the level's own colours. **Shape** is what the
+player stands on: put down a ready slope, drag the edge of the ground by hand, or let the shape
+follow the picture. A small ball shows which way it would roll. Choose whether a change counts
+**only here** or **everywhere** the same piece is used. Undo works in the level too.
 
 **Copy and paste** works between sprites, looks and the ground. Mark an area with the select tool,
 copy it, open the other one and paste. The piece takes the closest colours that are there and can be
@@ -393,6 +407,22 @@ Words live in the engine's catalogue, most of them in `i18n/source/desktop-edito
 `TestDesktopWording` fails when a word is written into the code, when a key is missing from the
 engine, and when a translation has a character without a font.
 
+## How files are chosen
+
+The file windows come from Native File Dialog Extended, through the module LWJGL has for it. It uses the
+system's own windows on Windows and macOS, and on Linux the ones the desktop offers through its portal.
+The module is 44 KB, and its library is 32 KB on Linux, 64 KB on Windows and 8 KB on macOS.
+
+A window runs on a thread of its own, so the editor goes on drawing behind it; macOS wants it on the main
+thread, so there the editor stands still. When a window fails to open twice in a row, the editor uses its
+own pages for the rest of the session.
+
+The module can also open GTK's window on Linux. That needs GTK 3 on the computer, and the portal does not,
+so the portal it is.
+
+The panel layout, whether the list of sprites is shown, and the folders used last are kept in
+`saves/editor-hub/desktop.json`. Delete it to start afresh.
+
 ## Offscreen visual checks
 
 `TestEditorPolishS1Pictures`, `TestEditorPolishS2Pictures` and
@@ -407,6 +437,10 @@ JVM per ROM prevents palette-publication state from contaminating the pictures.
 Outputs are under `target/editor-polish/`; archive reviewed evidence outside the
 repositories. Without the opt-in these picture tests skip.
 
+`TestEditorWindow` drives the tour, the panels and what waits for a file window, and
+`TestEditorFault` lets a second program break and looks at what it leaves behind. `TestNativeFiles`
+answers the file windows itself; it opens none.
+
 `TestSpriteStudio`, `TestGroundPage`, `TestSpriteLibrary` and `TestStampLibrary` drive the studio
 and the libraries with a pointer and keys on a real project and need no ROM. `TestLooksPage` does the
 same with the pictures of Sonic 2 and needs `sonic2.rom.path`. `TestSpriteStudioPictures` takes a picture of every
@@ -417,14 +451,10 @@ catalogue yet, from `<folder>/<language>.json`.
 
 ## Known limits
 
-- **An internal ImGui error closes the program.** imgui-java ends the process after any
-  internal ImGui assertion, and Java cannot catch it. The engine keeps a recovery copy of a project
-  with unsaved changes, made every two minutes and before a playtest, and offers it in the project
-  hub. A Stageplay scene has no such copy yet, so save it often.
-- **Tried in a real window on Linux with Wayland only.** Windows, macOS and X11 are untested, and so
-  is dropping a file from another program onto the window.
-- **No saved dock layout.** `imgui.ini` is disabled, so panels return to their default
-  layout on every start.
+- **An internal ImGui error closes the program.** imgui-java ends the process after an internal
+  ImGui assertion, and Java cannot catch it. Unsaved work in a project or a Stageplay scene is kept
+  first. Changes to a game's own level that is not in a project are not.
+- **Tried in a real window on Linux only,** with Wayland and with X11. Windows and macOS are untested.
 - **Route tapes are not here yet.** The engine's own editor has a route tape timeline; the
   Workspaces menu leaves it out until this editor can show one.
 - **The Sprite Studio needs a mouse and keyboard.** The engine's own studio also works with a
@@ -441,6 +471,8 @@ GPL-3.0, the same as OpenGGF; see [LICENSE](LICENSE). Bundled third-party compon
 | Component | Licence |
 |---|---|
 | [imgui-java](https://github.com/SpaiR/imgui-java), including Dear ImGui | MIT |
+| [LWJGL](https://www.lwjgl.org) (its file window module) | BSD 3-Clause |
+| [Native File Dialog Extended](https://github.com/btzy/nativefiledialog-extended), inside that module | zlib |
 | [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) (`fonts/editor/NotoSans-*.ttf`) | SIL Open Font License 1.1, see `NotoSans-LICENSE.txt` |
 | [Noto Sans CJK](https://github.com/notofonts/noto-cjk) (`fonts/editor/NotoSansCJK-Medium-subset.otf`, everyday characters only) | SIL Open Font License 1.1, see `NotoSansCJK-LICENSE.txt` |
 | [Noto Sans Hebrew](https://github.com/notofonts/hebrew) (`fonts/editor/NotoSansHebrew-*.ttf`) | SIL Open Font License 1.1, see `NotoSansHebrew-LICENSE.txt` |
