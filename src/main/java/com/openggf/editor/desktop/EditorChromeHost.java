@@ -42,15 +42,28 @@ public final class EditorChromeHost implements AutoCloseable {
     private DesktopText text;
     private Ui ui;
 
-    /** Creates the context, fonts and GL objects. Requires a current GL 3.2+ core context. */
-    public void init(float framebufferScale) {
+    /** In tests a mistake in the drawing code stops the run; in the editor it is put right for that frame and logged. */
+    private static final boolean STRICT = Boolean.getBoolean("openggf.editor.strictImGui");
+
+    public void init(float framebufferScale) { init(framebufferScale, "", false); }
+
+    /**
+     * Creates the context, fonts and GL objects. Requires a current GL 3.2+ core context. {@code layout} is what
+     * {@link #changedLayout} gave out in an earlier session, or empty. {@code beside} leaves a context that is there
+     * already behind and draws in a new one.
+     */
+    void init(float framebufferScale, String layout, boolean beside) {
         if (initialized) return;
-        ImGui.createContext();
+        var context = ImGui.createContext();
+        if (beside) ImGui.setCurrentContext(context);
         try {
             ImGuiIO io = ImGui.getIO();
-            // Layout lives in code for now; persisted docking state is a later decision.
+            // The panels are remembered with the editor's other settings, not in a file of ImGui's own.
             io.setIniFilename(null);
+            io.setConfigErrorRecoveryEnableAssert(STRICT);
+            io.setConfigErrorRecoveryEnableTooltip(false);
             io.addConfigFlags(ImGuiConfigFlags.DockingEnable);
+            if (!layout.isEmpty()) ImGui.loadIniSettingsFromMemory(layout);
             loadFonts(io, Math.max(1f, framebufferScale));
             EditorChromeTheme.apply(ImGui.getStyle());
             renderer.init("#version 410 core");
@@ -171,6 +184,32 @@ public final class EditorChromeHost implements AutoCloseable {
         ImGui.render();
         ui.dismiss = false;
         renderer.renderDrawData(ImGui.getDrawData());
+    }
+
+    /** Ends a frame whose drawing was cut short by an exception, wherever that was, without showing it. */
+    void abandonFrame() {
+        requireInitialized();
+        ImGuiIO io = ImGui.getIO();
+        io.setConfigErrorRecoveryEnableAssert(false);
+        ImGui.endFrame();
+        io.setConfigErrorRecoveryEnableAssert(STRICT);
+        ui.dismiss = false;
+    }
+
+    /** Where the panels are, a few seconds after they were moved; null when nothing has changed. */
+    String changedLayout() {
+        ImGuiIO io = ImGui.getIO();
+        if (!io.getWantSaveIniSettings()) return null;
+        io.setWantSaveIniSettings(false);
+        return layout();
+    }
+
+    String layout() { return ImGui.saveIniSettingsToMemory(); }
+
+    /** Whether the panels of one way of working have places, from this session or an earlier one. */
+    static boolean hasPanels(int dock) {
+        var node = imgui.internal.ImGui.dockBuilderGetNode(dock);
+        return node != null && node.isValidPtr();
     }
 
     public boolean wantsMouse() { return initialized && ImGui.getIO().getWantCaptureMouse(); }

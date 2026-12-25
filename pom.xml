@@ -26,6 +26,8 @@
              project's private local repository (.mvn/maven.config), never into ~/.m2. -->
         <openggf.version>0.9.prerelease</openggf.version>
         <imgui.version>1.92.7.1</imgui.version>
+        <!-- The same LWJGL as the engine's; this module only adds the computer's own file windows. -->
+        <lwjgl.version>3.4.1</lwjgl.version>
         <native.access.argLine>--enable-native-access=ALL-UNNAMED</native.access.argLine>
         <!-- Extra JVM options for the launcher; macOS needs the GLFW main thread. -->
         <launcher.platform.arg>-Dopenggf.editor.platform=default</launcher.platform.arg>
@@ -35,20 +37,32 @@
         <profile>
             <id>imgui-natives-linux</id>
             <activation><os><family>unix</family><name>Linux</name></os></activation>
-            <properties><imgui.natives.artifact>imgui-java-natives-linux</imgui.natives.artifact></properties>
+            <properties>
+                <imgui.natives.artifact>imgui-java-natives-linux</imgui.natives.artifact>
+                <lwjgl.natives>natives-linux</lwjgl.natives>
+            </properties>
         </profile>
         <profile>
             <id>imgui-natives-macos</id>
             <activation><os><family>mac</family></os></activation>
             <properties>
+                <lwjgl.natives>natives-macos</lwjgl.natives>
                 <imgui.natives.artifact>imgui-java-natives-macos</imgui.natives.artifact>
                 <launcher.platform.arg>-XstartOnFirstThread</launcher.platform.arg>
             </properties>
         </profile>
         <profile>
+            <id>lwjgl-natives-macos-arm64</id>
+            <activation><os><family>mac</family><arch>aarch64</arch></os></activation>
+            <properties><lwjgl.natives>natives-macos-arm64</lwjgl.natives></properties>
+        </profile>
+        <profile>
             <id>imgui-natives-windows</id>
             <activation><os><family>windows</family></os></activation>
-            <properties><imgui.natives.artifact>imgui-java-natives-windows</imgui.natives.artifact></properties>
+            <properties>
+                <imgui.natives.artifact>imgui-java-natives-windows</imgui.natives.artifact>
+                <lwjgl.natives>natives-windows</lwjgl.natives>
+            </properties>
         </profile>
     </profiles>
 
@@ -78,6 +92,18 @@
             <artifactId>${imgui.natives.artifact}</artifactId>
             <version>${imgui.version}</version>
         </dependency>
+        <dependency>
+            <groupId>org.lwjgl</groupId>
+            <artifactId>lwjgl-nfd</artifactId>
+            <version>${lwjgl.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.lwjgl</groupId>
+            <artifactId>lwjgl-nfd</artifactId>
+            <version>${lwjgl.version}</version>
+            <classifier>${lwjgl.natives}</classifier>
+            <scope>runtime</scope>
+        </dependency>
 
         <dependency>
             <groupId>org.junit.jupiter</groupId>
@@ -102,7 +128,7 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.2.5</version>
                 <configuration>
-                    <argLine>${native.access.argLine}</argLine>
+                    <argLine>${native.access.argLine} -Dopenggf.editor.strictImGui=true</argLine>
                 </configuration>
             </plugin>
             <plugin>
