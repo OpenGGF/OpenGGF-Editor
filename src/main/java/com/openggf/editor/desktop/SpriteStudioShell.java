@@ -3,6 +3,7 @@ package com.openggf.editor.desktop;
 import com.ibm.icu.text.ListFormatter;
 import com.openggf.control.InputHandler;
 import com.openggf.control.MenuInput;
+import com.openggf.editor.FileDialogs;
 import com.openggf.editor.ground.GroundSession;
 import com.openggf.editor.hud.SpriteStudioCommands;
 import com.openggf.editor.hud.SpriteStudioCommands.Command;
@@ -11,6 +12,7 @@ import com.openggf.editor.hud.SpriteStudioCommands.Tab;
 import com.openggf.editor.hud.SpriteStudioPictures.Icon;
 import com.openggf.editor.hud.SpriteStudioPictures.Strip;
 import com.openggf.editor.hud.SpriteStudioView;
+import com.openggf.editor.share.SpriteFile;
 import com.openggf.editor.sprite.SpriteStudioAnimations;
 import com.openggf.editor.sprite.SpriteStudioBehaviours;
 import com.openggf.editor.sprite.SpriteStudioCanvas;
@@ -20,6 +22,7 @@ import com.openggf.editor.sprite.SpriteStudioSession;
 import com.openggf.editor.sprite.SpriteStudioSession.Tool;
 import com.openggf.editor.sprite.SpriteStudioText;
 import com.openggf.editor.sprite.SpriteStudioWorkspace;
+import com.openggf.editor.welcome.EditorGuidedTour;
 import com.openggf.i18n.UiMessages;
 import com.openggf.level.objects.creation.CreationDefinition;
 import com.openggf.level.objects.creation.CreationDefinition.Role;
@@ -79,7 +82,10 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
     private Ui ui;
     private SpriteStudioWorkspace workspace;
     private int visit = -1;
-    private boolean layoutBuilt;
+    private boolean resetLayout;
+    private final FileDialogs files;
+    private final DesktopMemory memory;
+    private final TourCard tour;
 
     private Tab tab = Tab.DRAW;
     private Page page = Page.WORK;
@@ -87,7 +93,6 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
     private boolean aiming;
     /** The button, or the key, that shows the game's own picture is held down. */
     private boolean peeking, keyPeeks;
-    private boolean showGallery = true;
     private boolean playing = true;
     long playTick;
     private String toast = "";
@@ -102,9 +107,12 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
     private int heldKey;
     private boolean overCanvas;
 
-    SpriteStudioShell(EditorChromeHost host) {
+    SpriteStudioShell(EditorChromeHost host, FileDialogs files, DesktopMemory memory) {
         this.host = host;
+        this.files = files;
+        this.memory = memory;
         kit = new StudioKit(host);
+        tour = new TourCard(host, kit);
         colours = new SpriteStudioColours(kit, this);
         timeline = new SpriteStudioTimeline(kit, this);
         sheets = new SpriteStudioSheets(kit, this);
@@ -114,7 +122,8 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
 
     // ---------------------------------------------------------------- drawing
 
-    void draw(SpriteStudioWorkspace open, Consumer<Runnable> queue) {
+    /** {@code guide} is the guided tour, or null where there is none. */
+    void draw(SpriteStudioWorkspace open, EditorGuidedTour guide, Consumer<Runnable> queue) {
         workspace = open;
         kit.queue = queue;
         ui = host.ui();
@@ -139,7 +148,7 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
             else if (ground != null) groundPage.draw(x, top, width, room);
             else {
                 dockspace(x, top, width, room);
-                if (showGallery) galleryPanel();
+                if (memory.gallery()) galleryPanel();
                 if (tab == Tab.BEHAVIOUR) {
                     ImGui.setNextWindowSizeConstraints(0, 0, 10000, 10000);
                     if (beginCentre()) sheets.behaviours();
@@ -157,6 +166,9 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
             // Over the picture, so it never covers the frames a press has just changed; below a question, so it never covers its answers.
             if (work && tab == Tab.DRAW && !sheets.open()) toast(canvasX, canvasY + canvasHeight, canvasWidth);
             else toast(x, y + height - STATUS, width);
+            if (guide != null && guide.isActive() && guide.currentStep() == EditorGuidedTour.Step.DRAW_SPRITE && !sheets.open())
+                tour.draw(guide, work && tab == Tab.DRAW ? new EditorChromeShell.Area(canvasX, canvasY, canvasWidth, canvasHeight)
+                        : new EditorChromeShell.Area(x, top, width, room), work && tab == Tab.DRAW, queue);
             sheets.sheet();
         } finally { ImGui.popFont(); }
     }
@@ -175,7 +187,11 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
     private void enter() {
         visit = workspace.visits();
         var session = session();
-        page = session == null || ground() != null || look() != null ? Page.WORK : workspace.looksFirst() ? Page.LOOKS : session.creation() == null ? Page.START : Page.WORK;
+        page = session == null || ground() != null || look() != null ? Page.WORK : switch (workspace.takeStart()) {
+            case NEW -> Page.START;
+            case SPRITE -> Page.WORK;
+            case USUAL -> workspace.looksFirst() ? Page.LOOKS : session.creation() == null ? Page.START : Page.WORK;
+        };
         tab = Tab.DRAW;
         held = Held.NONE;
         heldKey = 0;
@@ -196,7 +212,7 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
         ImGui.begin("##spriteDockHost", FIXED_WINDOW | ImGuiWindowFlags.NoBackground);
         ImGui.popStyleVar();
         int dock = ImGui.getID("SpriteDock");
-        if (!layoutBuilt) {
+        if (resetLayout || !EditorChromeHost.hasPanels(dock)) {
             imgui.internal.ImGui.dockBuilderRemoveNode(dock);
             imgui.internal.ImGui.dockBuilderAddNode(dock, imgui.internal.flag.ImGuiDockNodeFlags.DockSpace);
             imgui.internal.ImGui.dockBuilderSetNodeSize(dock, width, Math.max(1, height));
@@ -210,7 +226,7 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
             imgui.internal.ImGui.dockBuilderDockWindow("###" + CANVAS, centre.get());
             imgui.internal.ImGui.dockBuilderGetNode(centre.get()).addLocalFlags(imgui.internal.flag.ImGuiDockNodeFlags.NoTabBar);
             imgui.internal.ImGui.dockBuilderFinish(dock);
-            layoutBuilt = true;
+            resetLayout = false;
         }
         ImGui.dockSpace(dock);
         ImGui.end();
@@ -232,7 +248,7 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
                 if (ui.menuItem(text("editor.sprite_studio.leave"), "")) kit.queue.accept(this::leave);
             } else if (group == Group.VIEW) {
                 ImGui.separator();
-                if (ui.menuItem(text("editor.desktop.reset_layout"), "")) { layoutBuilt = false; showGallery = true; }
+                if (ui.menuItem(text("editor.desktop.reset_layout"), "")) { resetLayout = true; memory.gallery(true); }
             }
             ImGui.endMenu();
         } else if (ui.beginMenu(groupName(Group.SPRITE))) {
@@ -862,18 +878,46 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
         if (!words.isEmpty()) say(words);
     }
 
+    /** In the computer's own window, or on the studio's page where there is none. */
+    private void bring() {
+        var request = FileDialogs.Request.at(FileDialogs.Kind.OPEN, SpriteStudioImports.usual(), true, text("editor.desktop.files.sprites"),
+                List.of("png", SpriteFile.EXTENSION.substring(1)));
+        if (!files.open(request, answer(this::open, sheets::browse))) sheets.browse();
+    }
+
     private void save(SpriteStudioFiles.Kind kind) {
         finishPendingEdits();
+        Path usual = SpriteStudioFiles.suggest(session().creation().name(), kind).toAbsolutePath().normalize();
+        String ending = usual.getFileName().toString().replaceFirst(".*\\.", "");
+        var request = FileDialogs.Request.at(FileDialogs.Kind.SAVE, usual, true, text(kind == SpriteStudioFiles.Kind.SPRITE ? "editor.desktop.files.sprites" : "editor.desktop.files.pictures"), List.of(ending));
+        // That window has asked already whether a file may be replaced.
+        if (!files.open(request, answer(path -> {
+            try { saved(SpriteStudioFiles.save(session(), kind, path, true)); }
+            catch (IOException unusable) { say(text("editor.sprite_studio.save.failed")); }
+        }, () -> askWhere(kind, usual)))) askWhere(kind, usual);
+    }
+
+    private FileDialogs.Answer answer(Consumer<Path> use, Runnable page) {
+        return new FileDialogs.Answer() {
+            @Override public void chosen(Path path) { if (session() != null) use.accept(path); }
+            @Override public void none(FileDialogs.None why) { if (why == FileDialogs.None.FAILED && session() != null) page.run(); }
+        };
+    }
+
+    private void saved(Path file) {
+        say(text("editor.sprite_studio.toast.saved", Map.of("file", String.valueOf(file.getFileName()), "folder", String.valueOf(file.getParent().getFileName()))));
+    }
+
+    private void askWhere(SpriteStudioFiles.Kind kind, Path usual) {
         sheets.ask(switch (kind) {
             case PICTURE -> text("editor.sprite_studio.command.save_picture");
             case SHEET -> text("editor.sprite_studio.command.save_sheet");
             case SPRITE -> text("editor.sprite_studio.command.share");
-        }, text("editor.action.save"), SpriteStudioFiles.suggest(session().creation().name(), kind).toAbsolutePath().normalize().toString(), SpriteStudioSheets.MAX_PATH, path -> {
+        }, text("editor.action.save"), usual.toString(), SpriteStudioSheets.MAX_PATH, path -> {
             try {
                 Path wanted = Path.of(path);
                 if (wanted.getFileName() == null) return text("editor.sprite_studio.save.failed");
-                Path file = SpriteStudioFiles.save(session(), kind, wanted);
-                say(text("editor.sprite_studio.toast.saved", Map.of("file", String.valueOf(file.getFileName()), "folder", String.valueOf(file.getParent().getFileName()))));
+                saved(SpriteStudioFiles.save(session(), kind, wanted));
                 return null;
             } catch (FileAlreadyExistsException taken) {
                 return text("editor.sprite_studio.save.taken");
@@ -1014,7 +1058,7 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
     @Override public void newSprite() { finishPendingEdits(); page = Page.START; }
     /** Shows or hides the panel with the sprites; from a look it goes back to them. */
     @Override public void gallery() {
-        if (look() == null) { showGallery = !showGallery; return; }
+        if (look() == null) { memory.gallery(!memory.gallery()); return; }
         workspace.openSprites();
         shownSprite = null;
         leavePage();
@@ -1025,7 +1069,7 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
     @Override public void run(SpriteStudioCommands.Extra extra) {
         switch (extra) {
             case LOOKS -> { finishPendingEdits(); workspace.openSprites(); page = Page.LOOKS; }
-            case IMPORT -> { finishPendingEdits(); sheets.browse(); }
+            case IMPORT -> { finishPendingEdits(); bring(); }
             case SAVE_PICTURE -> save(SpriteStudioFiles.Kind.PICTURE);
             case SAVE_SHEET -> save(SpriteStudioFiles.Kind.SHEET);
             case SHARE -> save(SpriteStudioFiles.Kind.SPRITE);

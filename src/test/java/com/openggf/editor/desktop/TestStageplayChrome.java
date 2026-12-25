@@ -470,7 +470,7 @@ class TestStageplayChrome {
     }
 
     private static ImGuiEditorChrome chrome(StageplayWorkspace workspace) throws Exception {
-        var chrome = new ImGuiEditorChrome();
+        var chrome = new ImGuiEditorChrome(new DesktopMemory(null), new FileWindows());
         set(chrome, "shell", new EditorChromeShell(new EditorChromeHost()));
         set(chrome, "stageplayShell", new StageplayChromeShell(new EditorChromeHost()));
         set(chrome, "stageplayForm", new StageplayFormView(new EditorChromeHost()));

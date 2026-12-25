@@ -1,8 +1,10 @@
 package com.openggf.editor.desktop;
 
 import com.openggf.InputBindingFactory;
+import com.openggf.camera.Camera;
 import com.openggf.control.InputHandler;
 import com.openggf.control.MenuInput;
+import com.openggf.editor.EditorCanvasCamera;
 import com.openggf.editor.EditorCommand;
 import com.openggf.editor.EditorCommandPalette;
 import com.openggf.editor.EditorInputHandler;
@@ -35,6 +37,7 @@ import com.openggf.editor.persistence.FullLevelExporter;
 
 import java.awt.Color;
 import java.awt.image.BufferedImage;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -59,7 +62,11 @@ final class StudioBench implements AutoCloseable {
     Consumer<EditorInputHandler.Action> actions = action -> { };
     final LevelEditorController controller = new LevelEditorController();
     final SpriteStudioWorkspace workspace;
-    final ImGuiEditorChrome chrome = new ImGuiEditorChrome();
+    final FileWindows files = new FileWindows();
+    final ImGuiEditorChrome chrome;
+    /** Moves the view over the level as the engine does. */
+    private final EditorCanvasCamera canvas = new EditorCanvasCamera();
+    private final Camera camera = new Camera();
     final InputHandler input = new InputHandler(InputBindingFactory.standaloneSupplier(), List::of);
     private final Offscreen surface;
     private final int width, height, density;
@@ -67,7 +74,11 @@ final class StudioBench implements AutoCloseable {
     StudioBench(EditorProjectDocument open, int width, int height, int density) { this(open, width, height, density, true); }
 
     /** With {@code own} false it draws in the context of a game that is running. */
-    StudioBench(EditorProjectDocument open, int width, int height, int density, boolean own) {
+    StudioBench(EditorProjectDocument open, int width, int height, int density, boolean own) { this(open, width, height, density, own, new DesktopMemory(null)); }
+
+    /** {@code memory} is what the window remembers from before. */
+    StudioBench(EditorProjectDocument open, int width, int height, int density, boolean own, DesktopMemory memory) {
+        chrome = new ImGuiEditorChrome(memory, files);
         this.width = width;
         this.height = height;
         this.density = density;
@@ -183,7 +194,10 @@ final class StudioBench implements AutoCloseable {
     }
 
     /** The project as the level editor keeps it, for what is saved in the project's file such as stamps. */
-    EditorProjectWorkspace keepProject() {
+    EditorProjectWorkspace keepProject() { return keepProject(Path.of("target", "studio-bench")); }
+
+    /** {@code home} has the projects and what is remembered about them, such as how far the tour is. */
+    EditorProjectWorkspace keepProject(Path home) {
         var module = new Sonic2GameModule();
         var projects = new EditorProjectWorkspace(new EditorProjectWorkspace.Host() {
             public GameModule selectGame(GameId game) { return module; }
@@ -198,7 +212,7 @@ final class StudioBench implements AutoCloseable {
             public void menuClosed(EditorProjectDocument closed) { }
             public void execute(EditorCommand command) { controller.executeCommand(command); }
             public void status(String message) { status = message; }
-        });
+        }, home.resolve("projects"), home.resolve("hub"));
         controller.setProjects(projects);
         projects.openProject(document);
         return projects;
@@ -216,8 +230,7 @@ final class StudioBench implements AutoCloseable {
 
     /** One displayed frame and the editor tick after it. */
     void frame() {
-        surface.clear(0x0E1014);
-        if (drawn()) chrome.render(width, height, width * density, height * density);
+        show();
         input.refreshLogicalSnapshot();
         if (drawn()) chrome.update(input);
         input.update();
@@ -225,9 +238,17 @@ final class StudioBench implements AutoCloseable {
 
     void frames(int count) { for (int i = 0; i < count; i++) frame(); }
 
-    BufferedImage picture() {
+    private void show() {
         surface.clear(0x0E1014);
+        if (!drawn()) return;
+        chrome.setActive(true);
+        chrome.gameViewport(width, height, width * density, height * density, 320, 224);
+        canvas.setFrame(controller, camera, chrome.canvas());
         chrome.render(width, height, width * density, height * density);
+    }
+
+    BufferedImage picture() {
+        show();
         return surface.picture();
     }
 

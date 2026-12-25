@@ -186,21 +186,28 @@ final class SpriteStudioColours {
         ImGui.setCursorScreenPos(x, top);
         ImGui.invisibleButton("##channel" + channel, width, BAR);
         kit.mark("channel" + channel);
-        if (ImGui.isItemActivated()) { sent = level; sliding = true; over = false; }
+        int next = Math.clamp((int) Math.floor((ImGui.getIO().getMousePosX() - x) / cell), 0, 7);
+        if (ImGui.isItemActivated()) {
+            sent = level;
+            sliding = true;
+            over = !session.sharers().isEmpty();
+            // Whose colours are meant is asked before anything moves. The answer sets the level pressed on; the next press slides.
+            if (over) kit.queue.accept(() -> shell.recolour(() -> set(channel, next)));
+        }
         if (ImGui.isItemActive() && !over) {
-            int next = Math.clamp((int) Math.floor((ImGui.getIO().getMousePosX() - x) / cell), 0, 7);
             if (next != sent) { sent = next; kit.queue.accept(() -> level(channel, next)); }
         }
         if (ImGui.isItemDeactivated()) { sliding = false; kit.queue.accept(session::endChange); }
     }
 
     /** The whole way of a slider is one step to undo. */
-    private void level(int channel, int level) {
+    private void level(int channel, int level) { if (!over) set(channel, level); }
+
+    private void set(int channel, int level) {
         int index = session.color(), word = SpriteStudioPalettes.withLevel(session.colors()[index], channel, level);
-        // Pointing at the level it has already is no change to ask about.
-        if (over || index == 0 || word == session.colors()[index]) return;
-        shell.recolour(() -> { session.beginChange(); session.editColor(index, word, shell.paletteName()); });
-        over = shell.sheets().open();
+        if (index == 0 || word == session.colors()[index]) return;
+        session.beginChange();
+        session.editColor(index, word, shell.paletteName());
     }
 
     /** Takes back what a held slider has changed; false when none is held. */

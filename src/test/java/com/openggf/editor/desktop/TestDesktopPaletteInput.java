@@ -33,7 +33,7 @@ class TestDesktopPaletteInput {
     }
 
     private static ImGuiEditorChrome activeChromeWithoutGl() throws Exception {
-        var chrome = new ImGuiEditorChrome();
+        var chrome = new ImGuiEditorChrome(new DesktopMemory(null), new FileWindows());
         // Exercise input ownership without initializing ImGui or opening a native window.
         var shell = ImGuiEditorChrome.class.getDeclaredField("shell");
         shell.setAccessible(true);

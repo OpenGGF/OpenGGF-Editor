@@ -83,10 +83,13 @@ class TestSpriteLibrary {
         bench.chrome.mouseMove(321, 123);
         bench.chrome.setActive(true);
         bench.frames(2);
+        assertFalse(imgui.ImGui.isMousePosValid(), "A pointer that has not moved since points at nothing");
+        bench.chrome.mouseMove(322, 123);
+        bench.frames(2);
         assertFalse(imgui.ImGui.isKeyDown(imgui.flag.ImGuiKey.Tab));
         assertFalse(imgui.ImGui.getIO().getKeyShift());
         assertFalse(imgui.ImGui.isMouseDown(0));
-        assertEquals(321, imgui.ImGui.getMousePosX(), "the pointer is where it went in the meantime");
+        assertEquals(322, imgui.ImGui.getMousePosX());
     }
 
     @Test void theStudioIsOneButtonAway() {

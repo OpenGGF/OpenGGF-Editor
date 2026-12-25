@@ -186,8 +186,11 @@ class TestSpriteStudio {
         int[] before = session.colors();
         int now = SpriteStudioPalettes.level(before[5], 0), other = now < 4 ? 7 : 0;
 
-        red(now);
-        assertFalse(bench.shows("yes"), "Pointing at the level it has already is no change");
+        float[] bar = bench.spot("channel0");
+        bench.drag(new float[] {bar[0] - 140, bar[1]}, bar[0] + 140, bar[1]);
+        assertTrue(bench.shows("yes"), "The question comes with the press, before anything moves");
+        assertArrayEquals(before, session.colors(), "and the rest of that drag does nothing");
+        bench.click("close");
         red(other);
         assertArrayEquals(before, session.colors(), "Nothing changes before the answer");
         bench.click("close");
@@ -208,6 +211,9 @@ class TestSpriteStudio {
         red(now);
         assertFalse(bench.shows("yes"), "All of them was the answer, so it is not asked again");
         assertArrayEquals(before, session.colors());
+        bench.drag(new float[] {bar[0] - 140, bar[1]}, bar[0] + 140, bar[1]);
+        assertFalse(bench.shows("yes"));
+        assertEquals(7, SpriteStudioPalettes.level(session.colors()[5], 0), "A slider moves freely after the answer");
     }
 
     @Test void escGivesUpWhatAHeldButtonIsDoing() {

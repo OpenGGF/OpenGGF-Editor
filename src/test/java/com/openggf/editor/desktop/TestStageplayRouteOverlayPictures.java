@@ -45,7 +45,7 @@ class TestStageplayRouteOverlayPictures {
             boot.setBootToTitle(true); boot.boot(Path.of(System.getProperty("sonic2.rom.path")),0,0);
             GameServices.configuration().setSessionOverride(SonicConfiguration.SONIC_2_ROM,System.getProperty("sonic2.rom.path"));
             try (var session=new StageplayEditorSession(GameServices::module,RomManager.getInstance(),AudioManager.getInstance());
-                 var chrome=new ImGuiEditorChrome(); var modal=new com.openggf.editor.project.EditorProjectMenuRenderer(); var video=new Video(output.resolve("desktop-route-overlay.mp4"))) {
+                 var chrome=new ImGuiEditorChrome(new DesktopMemory(null), new FileWindows()); var modal=new com.openggf.editor.project.EditorProjectMenuRenderer(); var video=new Video(output.resolve("desktop-route-overlay.mp4"))) {
                 var workspace=new StageplayWorkspace(new StageplayWorkspace.Host() {
                     public StageplayDocument initialDocument(){return source;}
                     public Path initialAssetRoot(){return output;}

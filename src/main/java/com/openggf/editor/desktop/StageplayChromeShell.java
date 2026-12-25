@@ -55,8 +55,8 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
     private float toolbarHeight = 70;
     private long rowRevision = -1;
     private final ImString filter = new ImString(128);
-    private boolean layoutBuilt;
-    private boolean compactLayout;
+    private boolean resetLayout;
+    private int dock;
     private boolean commandPalette;
     private boolean pickerDragged;
     private boolean focusPalette;
@@ -144,7 +144,7 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
             if (ui.beginMenu(text("editor.menu.group.view"))) {
                 try {
                     if (ui.menuItem(EditorIcons.SEARCH, text("editor.menu.main.all_commands"), "F1")) toggleCommandPalette();
-                    if (ui.menuItem(text("editor.desktop.reset_layout"), "")) layoutBuilt = false;
+                    if (ui.menuItem(text("editor.desktop.reset_layout"), "")) resetLayout = true;
                 } finally { ImGui.endMenu(); }
             }
             String state = frame.workspace.controller().dirty() ? text("menu.mods.merge.unsaved_changes")
@@ -204,9 +204,10 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
         ImGui.begin("##stageplayDockHost", FIXED_WINDOW | ImGuiWindowFlags.NoBackground);
         ImGui.popStyleVar();
         try {
-            int dockId = ImGui.getID("StageplayDock");
             boolean compact = compactLayout(width,height);
-            if (!layoutBuilt || compact != compactLayout) {
+            // Each way of laying things out remembers where its panels were put.
+            int dockId = ImGui.getID(compact ? "StageplayDockCompact" : "StageplayDock");
+            if (resetLayout || dockId != dock && dock != 0 || !EditorChromeHost.hasPanels(dockId)) {
                 imgui.internal.ImGui.dockBuilderRemoveNode(dockId);
                 imgui.internal.ImGui.dockBuilderAddNode(dockId, imgui.internal.flag.ImGuiDockNodeFlags.DockSpace);
                 imgui.internal.ImGui.dockBuilderSetNodeSize(dockId, Math.max(1, width), Math.max(1, height));
@@ -221,9 +222,9 @@ final class StageplayChromeShell implements com.openggf.stageplay.editor.Stagepl
                 }
                 imgui.internal.ImGui.dockBuilderDockWindow("###" + TIMELINE, bottom.get());
                 imgui.internal.ImGui.dockBuilderFinish(dockId);
-                layoutBuilt = true;
-                compactLayout = compact;
+                resetLayout = false;
             }
+            dock = dockId;
             ImGui.dockSpace(dockId, 0, 0, ImGuiDockNodeFlags.PassthruCentralNode);
             var central = imgui.internal.ImGui.dockBuilderGetCentralNode(dockId);
             if (central != null && central.getSizeX() > 0)

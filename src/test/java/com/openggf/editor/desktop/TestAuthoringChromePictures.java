@@ -153,7 +153,7 @@ class TestAuthoringChromePictures {
                 @Override public com.openggf.editor.ground.GroundSession.Editor ground() { return controller.ground(); }
             });
             EditorCommandPalette.forController(controller).setHostCommands(workspace::fileCommands);
-            try (var chrome = new ImGuiEditorChrome()) {
+            try (var chrome = new ImGuiEditorChrome(new DesktopMemory(null), new FileWindows())) {
                 chrome.init(new EditorWindowChrome.Host() {
                     @Override public LevelEditorController controller() { return controller; }
                     @Override public void dispatch(EditorInputHandler.Action action) {

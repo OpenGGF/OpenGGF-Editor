@@ -53,7 +53,7 @@ final class SpriteStudioImports {
 
     /** Looks into the folder the last file came from again, or into the downloads at first. */
     void browse() {
-        visit(folder != null && Files.isDirectory(folder) ? folder : downloads());
+        visit(folder != null && Files.isDirectory(folder) ? folder : usual());
     }
 
     void visit(Path next) {
@@ -69,7 +69,8 @@ final class SpriteStudioImports {
     }
 
     private static Path home() { return Path.of(System.getProperty("user.home")); }
-    private static Path downloads() {
+    /** Pictures mostly come from the downloads. */
+    static Path usual() {
         Path downloads = Path.of(System.getProperty("user.home"), "Downloads");
         return Files.isDirectory(downloads) ? downloads : home();
     }
@@ -117,7 +118,7 @@ final class SpriteStudioImports {
         if (ui.button(EditorIcons.HOUSE, text("menu.path.home"), 0)) visit(home());
         String label = text("menu.path.downloads");
         ui.beside(ui.buttonWidth(EditorIcons.DOWNLOAD, label));
-        if (ui.button(EditorIcons.DOWNLOAD, label, 0)) visit(downloads());
+        if (ui.button(EditorIcons.DOWNLOAD, label, 0)) visit(usual());
         var disks = new ArrayList<Path>();
         FileSystems.getDefault().getRootDirectories().forEach(disks::add);
         if (disks.size() > 1) for (Path disk : disks) if (ui.flowButton(disk.toString())) visit(disk);

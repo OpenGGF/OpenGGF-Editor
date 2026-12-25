@@ -47,7 +47,7 @@ class TestStageplayChromePictures {
         try (var boot = new HeadlessGameBoot(1280,720,320,224,320,224)) {
             boot.setBootToTitle(true); boot.boot(Path.of(System.getProperty("sonic2.rom.path")),0,0);
             StageplayMenuSurvey.captureCheckpoint((name,workspace) -> {
-                try (var chrome = new ImGuiEditorChrome()) {
+                try (var chrome = new ImGuiEditorChrome(new DesktopMemory(null), new FileWindows())) {
                     chrome.init(new EditorWindowChrome.Host() {
                         public LevelEditorController controller() { return new LevelEditorController(); }
                         public void dispatch(EditorInputHandler.Action action) { fail("A form cannot dispatch terrain edits"); }
@@ -219,7 +219,7 @@ class TestStageplayChromePictures {
                  var resources = new StageplayResources(library, false);
                  var surface = new SceneSurface();
                  var menuRenderer = new EditorProjectMenuRenderer();
-                 var chrome = new ImGuiEditorChrome()) {
+                 var chrome = new ImGuiEditorChrome(new DesktopMemory(null), new FileWindows())) {
                 int[] start = GameServices.module().getZoneRegistry().getStartPosition(0, 0);
                 double x = Math.max(0, start[0] - 80), y = Math.max(0, start[1] - 140);
                 var scene = StageplayDocument.empty("s2", 0, 0, x, y, 384, 216)
@@ -403,7 +403,7 @@ class TestStageplayChromePictures {
             var level=parent.getLevelManager().getCurrentLevel();
             try(var library=new SceneRomLibrary(GameServices.module(),GameServices.rom().getRom(),RomManager.getInstance());
                 var resources=new StageplayResources(library,false);var surface=new SceneSurface();
-                var menuRenderer=new EditorProjectMenuRenderer();var chrome=new ImGuiEditorChrome()) {
+                var menuRenderer=new EditorProjectMenuRenderer();var chrome=new ImGuiEditorChrome(new DesktopMemory(null), new FileWindows())) {
                 var workspace=new StageplayWorkspace(new StageplayWorkspace.Host() {
                     public StageplayDocument initialDocument() { return scene; }
                     public StageplayTimeline.Frame resolvePreview(StageplayDocument document,Path root,int frame) throws java.io.IOException {
@@ -473,7 +473,7 @@ class TestStageplayChromePictures {
 
     private static void renderMenu(EditorProjectMenuRenderer renderer,StageplayWorkspace workspace,int width,int height) {
         assertTrue(workspace.menu().isOpen());
-        try(var chrome=new ImGuiEditorChrome()) {
+        try(var chrome=new ImGuiEditorChrome(new DesktopMemory(null), new FileWindows())) {
             chrome.init(new EditorWindowChrome.Host(){
                 public LevelEditorController controller(){return new LevelEditorController();}
                 public void dispatch(EditorInputHandler.Action action){fail("Menu cannot edit terrain");}
