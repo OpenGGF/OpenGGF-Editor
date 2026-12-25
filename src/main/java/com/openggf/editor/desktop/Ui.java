@@ -401,7 +401,8 @@ final class Ui {
     /** A button that flows: beside the last one if there is room for its words. */
     boolean flowButton(String label) {
         beside(buttonWidth(label));
-        return button(label);
+        // Long words get the whole row, and shorten themselves when that is still not enough.
+        return button(label, buttonWidth(label) > ImGui.getContentRegionAvailX() ? -1 : 0);
     }
 
     private static String joined(String icon, String label) { return icon.isEmpty() ? label : icon + "  " + label; }

@@ -403,15 +403,15 @@ public final class EditorChromeShell implements AutoCloseable {
             boolean drawsGround = controller.groundBrush().active();
             group(text("editor.editor_hud.mode_1firn"), terrain, ground, objects, rings);
             segment(terrain, mode == EditorSpawnEditMode.TILES && !drawsGround, () -> {
-                if (drawsGround) frame.dispatch().accept(Action.TOGGLE_GROUND_BRUSH); else controller.setSpawnEditMode(EditorSpawnEditMode.TILES);
+                if (drawsGround) frame.dispatch().accept(Action.TOGGLE_GROUND_BRUSH); else edits.accept(() -> controller.setSpawnEditMode(EditorSpawnEditMode.TILES));
             });
             tour.mark(TourCard.Spot.TERRAIN);
             segment(ground, drawsGround, () -> frame.dispatch().accept(Action.TOGGLE_GROUND_BRUSH));
             sprites.kit().mark("ground-brush");
             ui.tooltip(withKey(Action.TOGGLE_GROUND_BRUSH));
-            segment(objects, mode == EditorSpawnEditMode.OBJECTS, () -> controller.setSpawnEditMode(EditorSpawnEditMode.OBJECTS));
+            segment(objects, mode == EditorSpawnEditMode.OBJECTS, () -> edits.accept(() -> controller.setSpawnEditMode(EditorSpawnEditMode.OBJECTS)));
             tour.mark(TourCard.Spot.OBJECTS);
-            segment(rings, mode == EditorSpawnEditMode.RINGS, () -> controller.setSpawnEditMode(EditorSpawnEditMode.RINGS));
+            segment(rings, mode == EditorSpawnEditMode.RINGS, () -> edits.accept(() -> controller.setSpawnEditMode(EditorSpawnEditMode.RINGS)));
             String front = text("editor.editor_hud_painter.fg_1q9"), back = text("editor.editor_hud_painter.bg_1mt");
             group(text("editor.editor_hud.layer_17kv1t"), front, back);
             segment(front, controller.activeLayer() == 0, () -> { if (controller.activeLayer() != 0) frame.dispatch().accept(Action.TOGGLE_LAYER); });
@@ -701,6 +701,9 @@ public final class EditorChromeShell implements AutoCloseable {
         draw.pushClipRect(game.x(), game.y(), game.right(), game.bottom());
         try {
             float unit = game.unit(frame.controller(), editor.getCamera());
+            // A stamp from another level brings its own sprites along.
+            var held = frame.controller().placingStamp();
+            objectArt.lend(held == null ? null : held.sprites());
             com.openggf.editor.render.EditorPlacementScene.draw(frame.controller(), objectArt,
                     new com.openggf.editor.render.EditorPlacementScene.Painter() {
                 public void image(com.openggf.editor.render.EditorObjectPreviewCache.Sprite sprite,
@@ -941,12 +944,14 @@ public final class EditorChromeShell implements AutoCloseable {
         ImGui.endTooltip();
     }
 
-    private static void selectLibrary(LevelEditorController controller, EditorTileAtlas.Kind kind, int index) {
-        switch (kind) {
-            case BLOCK -> controller.selectBlock(index);
-            case CHUNK -> controller.selectChunk(index);
-            case PATTERN -> controller.selectPattern(index);
-        }
+    private void selectLibrary(LevelEditorController controller, EditorTileAtlas.Kind kind, int index) {
+        edits.accept(() -> {
+            switch (kind) {
+                case BLOCK -> controller.selectBlock(index);
+                case CHUNK -> controller.selectChunk(index);
+                case PATTERN -> controller.selectPattern(index);
+            }
+        });
     }
 
     private void drawObjectLibrary(Frame frame, LevelEditorController controller) {
@@ -977,7 +982,9 @@ public final class EditorChromeShell implements AutoCloseable {
             String id = entry.stockObjectId() != null ? String.format("$%02X", entry.stockObjectId()) : "";
             float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY(), width = ImGui.getContentRegionAvailX();
             if (ImGui.invisibleButton("##object" + entry.label(), width, 66)) {
-                if (entry.objectKey() != null) palette.setObjectKey(entry.objectKey()); else palette.setObjectId(entry.stockObjectId());
+                edits.accept(() -> {
+                    if (entry.objectKey() != null) palette.setObjectKey(entry.objectKey()); else palette.setObjectId(entry.stockObjectId());
+                });
             }
             shown++;
             boolean visible = ImGui.isItemVisible();
@@ -1066,7 +1073,7 @@ public final class EditorChromeShell implements AutoCloseable {
         if (!ui.collapsing(text("editor.editor_hud.level_settings_q9wkm7"), true)) return;
         var document = workspace.document();
         var settings = document.metadata().settings();
-        String label = workspace.settingsRows().getFirst().value();
+        String label = workspace.backgroundLabel();
         ui.dimParagraph(text("editor.editor_project_workspace.background_axpbv2"));
         ImGui.setNextItemWidth(-1);
         if (ui.beginCombo("##background", label)) {
@@ -1215,10 +1222,10 @@ public final class EditorChromeShell implements AutoCloseable {
         ImGui.sameLine(0, 12);
         ImGui.beginGroup();
         if (ui.button(EditorIcons.BOX, text("editor.desktop.edit_this_block"), -1)) {
-            controller.selectBlock(under);
+            edits.accept(() -> controller.selectBlock(under));
             frame.dispatch().accept(Action.DESCEND);
         }
-        if (ui.button(EditorIcons.PIPETTE, text("editor.desktop.use_as_brush"), -1)) controller.selectBlock(under);
+        if (ui.button(EditorIcons.PIPETTE, text("editor.desktop.use_as_brush"), -1)) edits.accept(() -> controller.selectBlock(under));
         ImGui.endGroup();
         paintGround(controller);
     }
@@ -1355,8 +1362,8 @@ public final class EditorChromeShell implements AutoCloseable {
             ImGui.sameLine(28);
             float sxStart = ImGui.getCursorScreenPosX(), syStart = ImGui.getCursorScreenPosY();
             if (ImGui.invisibleButton("##palette" + line, swatch * 16, swatch) && !active) {
-                for (int step = 0; step < 4 && chunk.getPatternDesc(sx, sy).getPaletteIndex() != line; step++)
-                    frame.dispatch().accept(Action.CYCLE_PATTERN_PALETTE);
+                int chosen = line;
+                edits.accept(() -> controller.setPatternPalette(chosen));
             }
             for (int i = 0; i < 16; i++) {
                 draw.addRectFilled(sxStart + i * swatch, syStart, sxStart + (i + 1) * swatch - 1, syStart + swatch,
@@ -1384,7 +1391,7 @@ public final class EditorChromeShell implements AutoCloseable {
         }
     }
 
-    private static void compositionInput(Frame frame, float originX, float originY, float cell, int side,
+    private void compositionInput(Frame frame, float originX, float originY, float cell, int side,
                                          EditorFocusRegion region) {
         if (!ImGui.isItemHovered()) return;
         int cx = (int) ((ImGui.getMousePosX() - originX) / cell), cy = (int) ((ImGui.getMousePosY() - originY) / cell);
@@ -1395,8 +1402,10 @@ public final class EditorChromeShell implements AutoCloseable {
         boolean pick = ImGui.isMouseClicked(ImGuiMouseButton.Right);
         if (!paint && !pick) return;
         LevelEditorController controller = frame.controller();
-        controller.focusRegion(region);
-        controller.selectActiveCell(cx, cy);
+        edits.accept(() -> {
+            controller.focusRegion(region);
+            controller.selectActiveCell(cx, cy);
+        });
         frame.dispatch().accept(pick ? Action.PERFORM_EYEDROP : Action.APPLY_PRIMARY_ACTION);
     }
 
@@ -1464,8 +1473,8 @@ public final class EditorChromeShell implements AutoCloseable {
                     }
                 } finally { ImGui.popID(); }
             }
-            if (ui.checkbox(label(Action.TOGGLE_H_FLIP), (spawn.renderFlags() & 1) != 0)) controller.toggleSelectedSpawnFlag(1);
-            if (ui.checkbox(label(Action.TOGGLE_V_FLIP), (spawn.renderFlags() & 2) != 0)) controller.toggleSelectedSpawnFlag(2);
+            if (ui.checkbox(label(Action.TOGGLE_H_FLIP), (spawn.renderFlags() & 1) != 0)) frame.dispatch().accept(Action.TOGGLE_H_FLIP);
+            if (ui.checkbox(label(Action.TOGGLE_V_FLIP), (spawn.renderFlags() & 2) != 0)) frame.dispatch().accept(Action.TOGGLE_V_FLIP);
             if (ui.checkbox(withKey(text("editor.desktop.respawn_tracked"), "R"), spawn.respawnTracked())) frame.dispatch().accept(Action.TOGGLE_SELECTED_RESPAWN);
             if (ui.button(EditorIcons.MOVE, withKey(Action.MOVE_SELECTED_SPAWN_TO_CURSOR), -1)) frame.dispatch().accept(Action.MOVE_SELECTED_SPAWN_TO_CURSOR);
             if (ui.button(EditorIcons.ERASER, label(Action.DELETE_SPAWN), -1)) frame.dispatch().accept(Action.DELETE_SPAWN);
@@ -1587,8 +1596,8 @@ public final class EditorChromeShell implements AutoCloseable {
     boolean isCommandPaletteOpen() { return commandPaletteOpen; }
 
     private void drawCommandPalette(Frame frame) {
-        EditorCommandPalette palette = EditorCommandPalette.forController(frame.controller());
         if (!commandPaletteOpen) return;
+        EditorCommandPalette palette = EditorCommandPalette.forController(frame.controller());
         ImGuiViewport viewport = ImGui.getMainViewport();
         float width = Math.min(560, viewport.getSizeX() - 80);
         ImGui.setNextWindowPos(viewport.getPosX() + (viewport.getSizeX() - width) / 2, viewport.getPosY() + 90);

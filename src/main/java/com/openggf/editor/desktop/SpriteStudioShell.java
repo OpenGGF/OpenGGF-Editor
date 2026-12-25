@@ -198,6 +198,7 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
         peeking = keyPeeks = false;
         toast = "";
         colours.blendOff();
+        timeline.release();
         sheets.close();
         if (ground() == null) return;
         if (ground().mostWidth() != SpriteStudioGroundPage.WIDE) ground().window(SpriteStudioGroundPage.WIDE, SpriteStudioGroundPage.HIGH);
@@ -1047,6 +1048,7 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
             words.add(text("editor.sprite_studio.delete.used", Map.of("names", names, "name", name, "count", users.size())));
         }
         if (placed > 0) words.add(text("editor.sprite_studio.delete.placed", Map.of("name", name, "count", placed)));
+        if (workspace.locked(creation.id())) words.add(text("editor.sprite_studio.delete.locked"));
         sheets.question(text("editor.sprite_studio.delete.title", Map.of("name", name)), String.join(" ", words), Icon.DELETE,
                 placed > 0 ? text("editor.sprite_studio.delete.yes") : text("editor.sprite_studio.command.delete"), run, text("editor.sprite_studio.delete.no"), () -> { });
     }

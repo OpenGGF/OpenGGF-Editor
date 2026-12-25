@@ -189,7 +189,8 @@ abstract class EditorPolishPictureFixture {
         // How far the tour is belongs to these pictures alone, not to whoever uses the editor on this computer.
         var own = controller.projects();
         var host = (com.openggf.editor.project.EditorProjectWorkspace.Host) java.lang.reflect.Proxy.newProxyInstance(EditorPolishPictureFixture.class.getClassLoader(),
-                new Class<?>[] {com.openggf.editor.project.EditorProjectWorkspace.Host.class}, (proxy, method, arguments) -> null);
+                new Class<?>[] {com.openggf.editor.project.EditorProjectWorkspace.Host.class}, (proxy, method, arguments) ->
+                        method.isDefault() ? java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, arguments) : null);
         controller.setProjects(new com.openggf.editor.project.EditorProjectWorkspace(host, Path.of("target/editor-polish/projects"), Path.of("target/editor-polish/hub")));
         var tour = controller.projects().tour();
         try {

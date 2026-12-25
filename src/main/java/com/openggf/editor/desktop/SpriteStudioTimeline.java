@@ -60,9 +60,14 @@ final class SpriteStudioTimeline {
     /** Back to the first step, for another animation. */
     void first() { step = 0; }
 
+    /** Lets go of what is being dragged, for the frames of another sprite are not the ones it came from. */
+    void release() { dragged = null; }
+
     void draw() {
         ui = kit.ui();
-        session = shell.session();
+        var open = shell.session();
+        if (open != session || creation == null || !open.creation().id().equals(creation.id())) release();
+        session = open;
         creation = session.creation();
         if (shell.look() != null) { poses(); return; }
         var animation = session.animation();
