@@ -237,7 +237,7 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
         veiled = files.waiting();
         if (files.tick(input) || guides(input)) return true;
         if (studioActive()) {
-            while (!pending.isEmpty()) pending.removeFirst().run();
+            runPending();
             spriteStudio.update(input);
             repeatStatus();
             // The tick that leaves is the studio's too: its last key must not reach the level.
@@ -249,11 +249,19 @@ public final class ImGuiEditorChrome implements EditorWindowChrome {
         menuController = MenuInput.controller(input);
         // Controller directing retains the shared HUD, including its field browser and mappings.
         if (nativeForm && menuController) engine.stageplay().menu().update(input);
-        while (!pending.isEmpty()) pending.removeFirst().run();
+        runPending();
         if (stageplayActive()) engine.stageplay().setCameraInputEnabled(!paletteOpen() && !host.wantsTextInput() && !engine.stageplay().menu().isOpen());
         // Consume the transition tick too: a click or held key cannot paint terrain on exit.
         if (wasStageplay || stageplayActive() || studioActive() || paletteOpen()) return true;
         return paintsGround(input);
+    }
+
+    /** One of these that cannot be carried out says why, and the editor stays open with the work in it. */
+    private void runPending() {
+        while (!pending.isEmpty()) {
+            var command = pending.removeFirst();
+            if (engine.controller() == null) command.run(); else engine.controller().attempt(command);
+        }
     }
 
     /** The key the button for painting the ground names. The level gets every other key. */

@@ -12,6 +12,7 @@ import com.openggf.editor.hud.SpriteStudioCommands.Tab;
 import com.openggf.editor.hud.SpriteStudioPictures.Icon;
 import com.openggf.editor.hud.SpriteStudioPictures.Strip;
 import com.openggf.editor.hud.SpriteStudioView;
+import com.openggf.editor.project.EditorProjectWorkspace.Adoption;
 import com.openggf.editor.share.SpriteFile;
 import com.openggf.editor.sprite.SpriteStudioAnimations;
 import com.openggf.editor.sprite.SpriteStudioBehaviours;
@@ -44,6 +45,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 import static com.openggf.i18n.UiMessages.text;
@@ -800,6 +802,8 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
 
     /** Whether a line or drag goes on in the drawing or the ground. */
     boolean stroking() {
+        // The editor may ask before the studio has been drawn for the first time.
+        if (workspace == null) return false;
         var session = session();
         var ground = ground();
         return session != null && session.stroking() || ground != null && ground.stroking();
@@ -853,15 +857,13 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
     }
 
     void makeProject() {
-        String made = switch (workspace.makeProject()) {
-            case NONE -> null;
-            case COPIED -> workspace.painting() ? text("editor.sprite_studio.ground.ready") : text("editor.sprite_studio.toast.project");
-            case TRIMMED -> workspace.painting() ? text("editor.sprite_studio.ground.ready") : text("editor.sprite_studio.toast.trimmed_project");
-            case FRESH -> workspace.painting() ? text("editor.sprite_studio.ground.fresh") : text("editor.sprite_studio.toast.fresh_project");
-        };
-        if (made == null) return;
-        enter();
-        say(made);
+        workspace.makeProject(made -> {
+            boolean fresh = made == Adoption.FRESH;
+            enter();
+            say(text(workspace.painting() ? fresh ? "editor.sprite_studio.ground.fresh" : "editor.sprite_studio.ground.ready"
+                    : fresh ? "editor.sprite_studio.toast.fresh_project"
+                    : made == Adoption.TRIMMED ? "editor.sprite_studio.toast.trimmed_project" : "editor.sprite_studio.toast.project"));
+        });
     }
 
     // ---------------------------------------------------------------- pictures in and out
@@ -890,7 +892,7 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
     private void bring() {
         var request = FileDialogs.Request.at(FileDialogs.Kind.OPEN, SpriteStudioImports.usual(), true, text("editor.desktop.files.sprites"),
                 List.of("png", SpriteFile.EXTENSION.substring(1)));
-        if (!files.open(request, answer(this::open, sheets::browse))) sheets.browse();
+        if (!files.open(request, answer((path, replace) -> open(path), sheets::browse))) sheets.browse();
     }
 
     private void save(SpriteStudioFiles.Kind kind) {
@@ -898,16 +900,20 @@ final class SpriteStudioShell implements SpriteStudioCommands.Front, AutoCloseab
         Path usual = SpriteStudioFiles.suggest(session().creation().name(), kind).toAbsolutePath().normalize();
         String ending = usual.getFileName().toString().replaceFirst(".*\\.", "");
         var request = FileDialogs.Request.at(FileDialogs.Kind.SAVE, usual, true, text(kind == SpriteStudioFiles.Kind.SPRITE ? "editor.desktop.files.sprites" : "editor.desktop.files.pictures"), List.of(ending));
-        // That window has asked already whether a file may be replaced.
-        if (!files.open(request, answer(path -> {
-            try { saved(SpriteStudioFiles.save(session(), kind, path, true)); }
+        if (!files.open(request, answer((path, replace) -> {
+            try { saved(SpriteStudioFiles.save(session(), kind, path, replace)); }
+            catch (FileAlreadyExistsException since) {
+                // Somebody has made this file since the window closed, so nobody has been asked about it.
+                askWhere(kind, path);
+                sheets.wrong(text("editor.sprite_studio.save.taken"));
+            }
             catch (IOException unusable) { say(text("editor.sprite_studio.save.failed")); }
         }, () -> askWhere(kind, usual)))) askWhere(kind, usual);
     }
 
-    private FileDialogs.Answer answer(Consumer<Path> use, Runnable page) {
+    private FileDialogs.Answer answer(BiConsumer<Path, Boolean> use, Runnable page) {
         return new FileDialogs.Answer() {
-            @Override public void chosen(Path path) { if (session() != null) use.accept(path); }
+            @Override public void chosen(Path path, boolean replace) { if (session() != null) use.accept(path, replace); }
             @Override public void none(FileDialogs.None why) { if (why == FileDialogs.None.FAILED && session() != null) page.run(); }
         };
     }

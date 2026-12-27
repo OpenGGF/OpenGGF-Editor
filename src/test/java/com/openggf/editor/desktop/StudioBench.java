@@ -109,12 +109,12 @@ final class StudioBench implements AutoCloseable {
             public EditorStockObjectPalette stockObjects() { return editor == null ? controller.objectPaletteOrNull() : null; }
             public GroundSession.Editor ground() { return controller.currentLevel() == null ? null : controller.ground(); }
             public Palette levelPalette(int line) { return controller.currentLevel() == null ? null : controller.currentLevel().getPalette(line); }
-            public Adoption makeProject() {
+            public void makeProject(Consumer<Adoption> made) {
                 askedForProject = true;
-                if (offered == null) return Adoption.NONE;
+                if (offered == null) { made.accept(Adoption.NONE); return; }
                 document = offered;
                 editLevel();
-                return Adoption.COPIED;
+                made.accept(Adoption.COPIED);
             }
         });
         chrome.init(new EditorWindowChrome.Host() {
@@ -126,6 +126,9 @@ final class StudioBench implements AutoCloseable {
         chrome.setActive(true);
         chrome.spriteStudio().kit.seen = chrome.levelEditor().sprites().kit().seen = new HashMap<>();
         workspace.activate();
+        // The editor may tick once more before the studio is drawn for the first time.
+        input.refreshLogicalSnapshot();
+        chrome.update(input);
         frames(4);
     }
 

@@ -20,7 +20,7 @@ final class FileWindows implements FileDialogs {
         return true;
     }
 
-    void choose(Path path) { var to = answer; answer = null; to.chosen(path); }
+    void choose(Path path, boolean replace) { var to = answer; answer = null; to.chosen(path, replace); }
     void none(None why) { var to = answer; answer = null; to.none(why); }
 
     @Override public boolean waiting() { return answer != null; }

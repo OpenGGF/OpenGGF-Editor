@@ -385,6 +385,9 @@ final class SpriteStudioSheets {
         open(Sheet.NAME);
     }
 
+    /** Says what is wrong with the line that is asked for now. */
+    void wrong(String problem) { wrong = problem; }
+
     /** Asks before something is done that is hard to take back or reaches further than it seems. */
     void question(String title, String words, Icon icon, String yes, Runnable run, String no, Runnable otherwise) {
         question = new Question(title, words, icon, yes, run, no, otherwise);

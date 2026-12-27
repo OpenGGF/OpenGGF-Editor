@@ -216,6 +216,16 @@ class TestEditorWindow {
         assertFalse(bench.shows("command-" + redo), "The list has done its work");
     }
 
+    @Test void aCommandThatIsRefusedSaysWhyAndTheEditorStaysOpen() {
+        bench.actions = action -> { throw new IllegalStateException("Open a project first"); };
+        bench.key(GLFW_KEY_F1, 0);
+        bench.frames(2);
+        bench.type(EditorCommandPalette.descriptor(Action.REDO).label());
+        bench.key(GLFW_KEY_ENTER, 0);
+        bench.frames(2);
+        assertEquals("Open a project first", bench.controller.statusText());
+    }
+
     @Test void theStudioSaysWhatTheStatusBarWouldHaveSaid() {
         bench.controller.setStatus("Long ago");
         bench.workspace.activate();
@@ -262,7 +272,7 @@ class TestEditorWindow {
         bench.files.available = true;
         BufferedImage before = bench.picture();
         assertTrue(bench.files.open(FileDialogs.Request.at(FileDialogs.Kind.OPEN, home, false, "", java.util.List.of()), new FileDialogs.Answer() {
-            @Override public void chosen(Path path) { }
+            @Override public void chosen(Path path, boolean replace) { }
             @Override public void none(FileDialogs.None why) { }
         }));
         bench.frames(2);

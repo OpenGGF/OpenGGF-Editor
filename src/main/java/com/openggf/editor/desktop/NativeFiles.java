@@ -29,6 +29,9 @@ final class NativeFiles implements FileDialogs {
     /** Shows one window and waits for it; null when the creator closed it. */
     interface Window { Path show(Request request) throws IOException; }
 
+    /** What a window came back with, and whether it has asked about a file that is replaced. */
+    private record Chosen(Path path, boolean replace) { }
+
     private static final Logger LOGGER = Logger.getLogger(NativeFiles.class.getName());
     /** A computer that failed this often in a row has no such windows. */
     private static final int TRIES = 2;
@@ -38,7 +41,7 @@ final class NativeFiles implements FileDialogs {
     private final boolean onEditorThread;
     private ExecutorService thread;
     private int failures;
-    private FutureTask<Path> window;
+    private FutureTask<Chosen> window;
     private Request request;
     private Answer answer;
 
@@ -67,14 +70,15 @@ final class NativeFiles implements FileDialogs {
     }
 
     /** The windows add no ending themselves, so a name without one gets it here; if there is such a file already, the window asks about that. */
-    private static Path show(Window window, Request request) throws IOException {
+    private static Chosen show(Window window, Request request) throws IOException {
         Path chosen = window.show(request);
         while (chosen != null && request.kind() == Kind.SAVE) {
             Path full = withEnding(chosen, request.endings());
-            if (full.equals(chosen) || !Files.exists(full)) return full;
+            boolean there = Files.exists(full);
+            if (!there || full.equals(chosen)) return new Chosen(full, there);
             chosen = window.show(new Request(Kind.SAVE, full.getParent(), false, full.getFileName().toString(), request.files(), request.endings()));
         }
-        return chosen;
+        return chosen == null ? null : new Chosen(chosen, false);
     }
 
     static Path withEnding(Path file, List<String> endings) {
@@ -86,6 +90,9 @@ final class NativeFiles implements FileDialogs {
 
     @Override public boolean waiting() { return answer != null; }
 
+    /** Whether the window has closed and the next tick passes its answer on. */
+    boolean finished() { return window != null && window.isDone(); }
+
     @Override public void leave() {
         var left = answer;
         answer = null;
@@ -94,7 +101,7 @@ final class NativeFiles implements FileDialogs {
 
     @Override public boolean tick(InputHandler input) {
         if (window != null && onEditorThread && !window.isDone()) window.run();
-        if (window != null && window.isDone()) {
+        if (finished()) {
             var done = window;
             var to = answer;
             window = null;
@@ -108,8 +115,8 @@ final class NativeFiles implements FileDialogs {
     }
 
     /** {@code to} is null when the creator has gone back to the editor since. */
-    private void answer(FutureTask<Path> done, Answer to) {
-        Path chosen;
+    private void answer(FutureTask<Chosen> done, Answer to) {
+        Chosen chosen;
         try {
             chosen = done.get();
             failures = 0;
@@ -123,9 +130,9 @@ final class NativeFiles implements FileDialogs {
         }
         if (to == null) return;
         if (chosen == null) { to.none(None.CANCELLED); return; }
-        Path folder = request.kind() == Kind.FOLDER ? chosen : chosen.toAbsolutePath().getParent();
+        Path folder = request.kind() == Kind.FOLDER ? chosen.path() : chosen.path().toAbsolutePath().getParent();
         if (folder != null) memory.folder(kindOf(request), folder);
-        to.chosen(chosen);
+        to.chosen(chosen.path(), chosen.replace());
     }
 
     /** Files of one kind come from one place and often go to another. */

@@ -8,6 +8,20 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Native atlas coverage without a window or a GL context. */
 class TestEditorChromeFonts {
+    /** The licence has to come along as it is; only the notice above it belongs to one font. */
+    @Test
+    void everyOpenFontLicenceIsWhole() throws Exception {
+        for (String font : new String[] {"NotoSans", "NotoSansHebrew", "NotoSansCJK"}) {
+            try (var file = TestEditorChromeFonts.class.getResourceAsStream("/fonts/editor/" + font + "-LICENSE.txt")) {
+                String text = new String(file.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                assertTrue(text.startsWith("Copyright "), font);
+                String licence = text.substring(text.indexOf("PREAMBLE")).strip().replaceAll("\\s+", " ");
+                var digest = java.security.MessageDigest.getInstance("SHA-256").digest(licence.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                assertEquals("65a67a379d9157a5d3e26b95313206afe983db9743688fc98d9545c9f24bbe7d", java.util.HexFormat.of().formatHex(digest), font);
+            }
+        }
+    }
+
     @Test
     void bundledFontsSurviveCollectionBeforeAtlasUploadAndContextRecreation() {
         for (float density : new float[] {1, 2}) {

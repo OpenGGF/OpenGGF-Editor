@@ -26,6 +26,7 @@ class TestNativeFiles {
     private static final Path GONE = Path.of("gone"), FAIL = Path.of("fail");
     private final List<Request> shown = new ArrayList<>();
     private final List<Object> heard = new ArrayList<>();
+    private boolean mayReplace;
     private final InputHandler input = new InputHandler();
     @TempDir Path folder;
     private DesktopMemory memory;
@@ -47,7 +48,7 @@ class TestNativeFiles {
 
     private boolean ask(Kind kind, Path place, String... endings) {
         return files.open(Request.at(kind, place, true, "Files", List.of(endings)), new Answer() {
-            @Override public void chosen(Path path) { heard.add(path); }
+            @Override public void chosen(Path path, boolean replace) { heard.add(path); mayReplace = replace; }
             @Override public void none(None why) { heard.add(why); }
         });
     }
@@ -113,7 +114,12 @@ class TestNativeFiles {
     @Test void aNameWithoutItsEndingGetsItAndNothingIsReplacedUnasked() throws Exception {
         assertTrue(ask(Kind.SAVE, folder.resolve("robot.png"), "png"));
         answers.add(folder.resolve("gem"));
+        for (int i = 0; i < 500 && !files.finished(); i++) Thread.sleep(2);
+        // Somebody else makes the file after the window has closed and before the editor's next tick.
+        assertTrue(files.finished());
+        Files.writeString(folder.resolve("gem.png"), "somebody else's gem");
         assertEquals(folder.resolve("gem.png"), hear());
+        assertFalse(mayReplace, "The window knew no such file, so nobody was asked");
         assertEquals("robot.png", shown.getFirst().fileName());
 
         Files.writeString(folder.resolve("gem.png"), "an older gem");
@@ -122,6 +128,7 @@ class TestNativeFiles {
         // The window saw no file of that name, so it opens once more with the whole one and can ask.
         answers.add(folder.resolve("gem.png"));
         assertEquals(folder.resolve("gem.png"), hear());
+        assertTrue(mayReplace);
         assertEquals("gem.png", shown.getLast().fileName());
         assertEquals(3, shown.size());
 

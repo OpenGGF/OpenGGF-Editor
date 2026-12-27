@@ -486,6 +486,25 @@ class TestSpriteStudio {
         assertNotNull(bench.spot("tool.pencil"));
     }
 
+    @Test void aFileThatAppearsAfterTheWindowClosedIsNotReplaced(@TempDir Path folder) throws Exception {
+        start("gem");
+        bench.files.available = true;
+        Path file = Files.writeString(folder.resolve("gem.png"), "somebody else's gem");
+        bench.key(GLFW_KEY_E, GLFW_MOD_CONTROL);
+        bench.files.choose(file, false);
+        bench.frames(3);
+        assertEquals("somebody else's gem", Files.readString(file));
+        Path free = folder.resolve("my gem.png");
+        answer(free.toString());
+        assertTrue(Files.isRegularFile(free), "The studio asks for another name");
+        assertFalse(bench.shows("accept"));
+
+        bench.key(GLFW_KEY_E, GLFW_MOD_CONTROL);
+        bench.files.choose(file, true);
+        bench.frames(3);
+        assertArrayEquals(Files.readAllBytes(free), Files.readAllBytes(file), "The creator agreed to replace it");
+    }
+
     /** Writes a line over the one that is in the sheet and accepts it. */
     private void answer(String line) {
         bench.key(GLFW_KEY_A, GLFW_MOD_CONTROL);

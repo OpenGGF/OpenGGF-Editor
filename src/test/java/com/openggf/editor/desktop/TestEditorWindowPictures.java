@@ -49,7 +49,7 @@ class TestEditorWindowPictures {
                     bench.key(org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE, 0);
                     bench.files.available = true;
                     bench.files.open(FileDialogs.Request.at(FileDialogs.Kind.OPEN, OUTPUT, false, "", List.of()), new FileDialogs.Answer() {
-                        @Override public void chosen(Path path) { }
+                        @Override public void chosen(Path path, boolean replace) { }
                         @Override public void none(FileDialogs.None why) { }
                     });
                     bench.frames(3);
