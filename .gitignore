@@ -4,6 +4,7 @@ target/
 *.bin
 *.md~
 config.yaml
+config.yaml.example
 imgui.ini
 .idea/
 *.iml

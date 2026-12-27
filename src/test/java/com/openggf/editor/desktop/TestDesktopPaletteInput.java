@@ -1,7 +1,13 @@
 package com.openggf.editor.desktop;
 
 import com.openggf.control.InputHandler;
+import com.openggf.editor.EditorCommandPalette;
+import com.openggf.editor.EditorInputHandler;
+import com.openggf.editor.EditorWindowChrome;
+import com.openggf.editor.LevelEditorController;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.lwjgl.glfw.GLFW.*;
@@ -33,11 +39,19 @@ class TestDesktopPaletteInput {
     }
 
     private static ImGuiEditorChrome activeChromeWithoutGl() throws Exception {
-        var chrome = new ImGuiEditorChrome();
+        var chrome = new ImGuiEditorChrome(new DesktopMemory(null), new FileWindows());
         // Exercise input ownership without initializing ImGui or opening a native window.
         var shell = ImGuiEditorChrome.class.getDeclaredField("shell");
         shell.setAccessible(true);
         shell.set(chrome, new EditorChromeShell(new EditorChromeHost()));
+        var engine = ImGuiEditorChrome.class.getDeclaredField("engine");
+        engine.setAccessible(true);
+        var controller = new LevelEditorController();
+        engine.set(chrome, new EditorWindowChrome.Host() {
+            public LevelEditorController controller() { return controller; }
+            public void dispatch(EditorInputHandler.Action action) { }
+            public List<EditorCommandPalette.HostCommand> commands() { return List.of(); }
+        });
         var active = ImGuiEditorChrome.class.getDeclaredField("active");
         active.setAccessible(true);
         active.setBoolean(chrome, true);

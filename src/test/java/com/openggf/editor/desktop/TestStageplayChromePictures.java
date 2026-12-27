@@ -47,7 +47,7 @@ class TestStageplayChromePictures {
         try (var boot = new HeadlessGameBoot(1280,720,320,224,320,224)) {
             boot.setBootToTitle(true); boot.boot(Path.of(System.getProperty("sonic2.rom.path")),0,0);
             StageplayMenuSurvey.captureCheckpoint((name,workspace) -> {
-                try (var chrome = new ImGuiEditorChrome()) {
+                try (var chrome = new ImGuiEditorChrome(new DesktopMemory(null), new FileWindows())) {
                     chrome.init(new EditorWindowChrome.Host() {
                         public LevelEditorController controller() { return new LevelEditorController(); }
                         public void dispatch(EditorInputHandler.Action action) { fail("A form cannot dispatch terrain edits"); }
@@ -219,7 +219,7 @@ class TestStageplayChromePictures {
                  var resources = new StageplayResources(library, false);
                  var surface = new SceneSurface();
                  var menuRenderer = new EditorProjectMenuRenderer();
-                 var chrome = new ImGuiEditorChrome()) {
+                 var chrome = new ImGuiEditorChrome(new DesktopMemory(null), new FileWindows())) {
                 int[] start = GameServices.module().getZoneRegistry().getStartPosition(0, 0);
                 double x = Math.max(0, start[0] - 80), y = Math.max(0, start[1] - 140);
                 var scene = StageplayDocument.empty("s2", 0, 0, x, y, 384, 216)
@@ -273,6 +273,17 @@ class TestStageplayChromePictures {
                 assertTrue(chrome.setActive(true));
                 for (int i = 0; i < 4; i++) render(chrome, surface,scene,1600,900);
                 capture("workspace",1600,900);
+                try {
+                    for (String tag : com.openggf.i18n.DraftLanguage.PROOFS) {
+                        com.openggf.i18n.DraftLanguage.select(tag);
+                        for (int i = 0; i < 3; i++) render(chrome, surface,scene,1600,900);
+                        capture("language-" + tag,1600,900);
+                        chrome.key(GLFW_KEY_F1, GLFW_PRESS, 0);
+                        for (int i = 0; i < 3; i++) render(chrome, surface,scene,1600,900);
+                        capture("language-" + tag + "-commands",1600,900);
+                        chrome.key(GLFW_KEY_ESCAPE,GLFW_PRESS,0); chrome.update(new InputHandler());
+                    }
+                } finally { com.openggf.i18n.DraftLanguage.restore(); }
                 chrome.key(GLFW_KEY_F1, GLFW_PRESS, 0);
                 render(chrome, surface,scene,1600,900);
                 render(chrome, surface,scene,1600,900);
@@ -303,7 +314,7 @@ class TestStageplayChromePictures {
                 assertFalse(chrome.handlesMenu(workspace.menu()),"F1 uses the shared compact details renderer");
                 renderMenu(chrome,workspace,1600,900);
                 int detailsWidth=Math.round(1600*224f/900);
-                menuRenderer.render(workspace.menu(),new org.joml.Matrix4f().ortho2D(0,detailsWidth,0,224).get(new float[16]),detailsWidth);
+                menuRenderer.render(workspace.menu(),PictureProjection.menu(detailsWidth),detailsWidth);
                 capture("dayoff-audio-details",1600,900);
                 workspace.menu().close();
                 workspace.invoke(StageplayWorkspace.Action.DIALOGUE);
@@ -379,6 +390,8 @@ class TestStageplayChromePictures {
         assertEquals("surfaceless-egl",System.getProperty("openggf.headless.gl"));
         Path rom=Path.of(System.getProperty("sonic2.rom.path"));
         Path nativeRom=Path.of(System.getProperty("s3k.rom.path"));
+        assumeTrue(System.getProperty("openggf.stageplay.liveScene")!=null,
+                "Name a prepared air-traffic scene with -Dopenggf.stageplay.liveScene");
         Path source=Path.of(System.getProperty("openggf.stageplay.liveScene"));
         assertTrue(rom.isAbsolute() && Files.isRegularFile(rom));
         assertTrue(nativeRom.isAbsolute() && Files.isRegularFile(nativeRom));
@@ -390,7 +403,7 @@ class TestStageplayChromePictures {
             var level=parent.getLevelManager().getCurrentLevel();
             try(var library=new SceneRomLibrary(GameServices.module(),GameServices.rom().getRom(),RomManager.getInstance());
                 var resources=new StageplayResources(library,false);var surface=new SceneSurface();
-                var menuRenderer=new EditorProjectMenuRenderer();var chrome=new ImGuiEditorChrome()) {
+                var menuRenderer=new EditorProjectMenuRenderer();var chrome=new ImGuiEditorChrome(new DesktopMemory(null), new FileWindows())) {
                 var workspace=new StageplayWorkspace(new StageplayWorkspace.Host() {
                     public StageplayDocument initialDocument() { return scene; }
                     public StageplayTimeline.Frame resolvePreview(StageplayDocument document,Path root,int frame) throws java.io.IOException {
@@ -460,7 +473,7 @@ class TestStageplayChromePictures {
 
     private static void renderMenu(EditorProjectMenuRenderer renderer,StageplayWorkspace workspace,int width,int height) {
         assertTrue(workspace.menu().isOpen());
-        try(var chrome=new ImGuiEditorChrome()) {
+        try(var chrome=new ImGuiEditorChrome(new DesktopMemory(null), new FileWindows())) {
             chrome.init(new EditorWindowChrome.Host(){
                 public LevelEditorController controller(){return new LevelEditorController();}
                 public void dispatch(EditorInputHandler.Action action){fail("Menu cannot edit terrain");}
@@ -473,7 +486,7 @@ class TestStageplayChromePictures {
                 chrome.render(width,height,width,height);
                 if(!chrome.handlesMenu(workspace.menu())) {
                     int w=Math.round(width*224f/height);glViewport(0,0,width,height);
-                    renderer.render(workspace.menu(),new org.joml.Matrix4f().ortho2D(0,w,0,224).get(new float[16]),w);
+                    renderer.render(workspace.menu(),PictureProjection.menu(w),w);
                 }
             }
         }

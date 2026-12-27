@@ -6,8 +6,7 @@
 # neither read nor changed for the engine.
 #
 # Usage: scripts/install-engine.sh <path to an OpenGGF checkout>
-# The checkout needs the editor window-chrome extension point (EditorWindowChrome),
-# on OpenGGF develop.
+# The checkout must be OpenGGF 0.9 (branch next).
 
 set -euo pipefail
 
@@ -16,7 +15,7 @@ here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 engine="$(cd -- "$engine" && pwd)"
 
 if [[ ! -f "$engine/src/main/java/com/openggf/editor/EditorWindowChrome.java" ]]; then
-    echo "$engine has no EditorWindowChrome; check out OpenGGF develop" >&2
+    echo "$engine has no EditorWindowChrome; check out OpenGGF 0.9 (branch next)" >&2
     exit 1
 fi
 

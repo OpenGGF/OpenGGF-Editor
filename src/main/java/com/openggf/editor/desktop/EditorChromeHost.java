@@ -14,6 +14,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.BitSet;
 
 import static org.lwjgl.glfw.GLFW.*;
 
@@ -38,19 +39,36 @@ public final class EditorChromeHost implements AutoCloseable {
     private ImFont body;
     private ImFont heading;
     private ImFont title;
+    private DesktopText text;
+    private Ui ui;
 
-    /** Creates the context, fonts and GL objects. Requires a current GL 3.2+ core context. */
-    public void init(float framebufferScale) {
+    /** In tests a mistake in the drawing code stops the run; in the editor it is put right for that frame and logged. */
+    private static final boolean STRICT = Boolean.getBoolean("openggf.editor.strictImGui");
+
+    public void init(float framebufferScale) { init(framebufferScale, "", false); }
+
+    /**
+     * Creates the context, fonts and GL objects. Requires a current GL 3.2+ core context. {@code layout} is what
+     * {@link #changedLayout} gave out in an earlier session, or empty. {@code beside} leaves a context that is there
+     * already behind and draws in a new one.
+     */
+    void init(float framebufferScale, String layout, boolean beside) {
         if (initialized) return;
-        ImGui.createContext();
+        var context = ImGui.createContext();
+        if (beside) ImGui.setCurrentContext(context);
         try {
             ImGuiIO io = ImGui.getIO();
-            // Layout lives in code for now; persisted docking state is a later decision.
+            // The panels are remembered with the editor's other settings, not in a file of ImGui's own.
             io.setIniFilename(null);
+            io.setConfigErrorRecoveryEnableAssert(STRICT);
+            io.setConfigErrorRecoveryEnableTooltip(false);
             io.addConfigFlags(ImGuiConfigFlags.DockingEnable);
+            if (!layout.isEmpty()) ImGui.loadIniSettingsFromMemory(layout);
             loadFonts(io, Math.max(1f, framebufferScale));
             EditorChromeTheme.apply(ImGui.getStyle());
             renderer.init("#version 410 core");
+            text = new DesktopText(this, Math.max(1f, framebufferScale));
+            ui = new Ui(this, text);
         } catch (RuntimeException | Error failure) {
             // close() only tears down a finished init; release the context here.
             ImGui.destroyContext();
@@ -73,10 +91,10 @@ public final class EditorChromeHost implements AutoCloseable {
         title = addFont(atlas, semiBold, TITLE_SIZE, density);
         mergeIcons(atlas, icons, TITLE_SIZE, density);
         // imgui-java 1.92.7.1 also releases Java glyph-range arrays after the JNI call.
-        // Resolve the icons synchronously instead, before the legacy backend uploads its atlas.
+        // Resolve icons and letters synchronously instead, before the legacy backend uploads its atlas.
         StringBuilder iconGlyphs = new StringBuilder(0x600);
         for (char c = '\uE000'; c <= '\uE5FF'; c++) iconGlyphs.append(c);
-        String preload = iconGlyphs.toString();
+        String preload = iconGlyphs + DesktopText.plainCharacters();
         body.calcTextSizeA(BODY_SIZE, Float.MAX_VALUE, 0, preload);
         heading.calcTextSizeA(HEADING_SIZE, Float.MAX_VALUE, 0, preload);
         title.calcTextSizeA(TITLE_SIZE, Float.MAX_VALUE, 0, preload);
@@ -104,7 +122,7 @@ public final class EditorChromeHost implements AutoCloseable {
             config.setMergeMode(true);
             config.setRasterizerDensity(density);
             config.setGlyphMinAdvanceX(size);
-            config.setGlyphOffset(0, 2f);
+            config.setGlyphOffset(0, 4f); // centres the icons on capital letters
             addFontResource(atlas, resource, size, config);
         } finally {
             config.destroy();
@@ -136,6 +154,8 @@ public final class EditorChromeHost implements AutoCloseable {
 
     public boolean isInitialized() { return initialized; }
 
+    Ui ui() { return ui; }
+    DesktopText text() { return text; }
     ImFont bodyFont() { return body; }
     ImFont headingFont() { return heading; }
     ImFont titleFont() { return title; }
@@ -153,6 +173,7 @@ public final class EditorChromeHost implements AutoCloseable {
         long now = System.nanoTime();
         io.setDeltaTime(Math.max(1e-4f, (now - lastFrameNanos) / 1e9f));
         lastFrameNanos = now;
+        text.beginFrame();
         renderer.newFrame();
         ImGui.newFrame();
     }
@@ -161,7 +182,34 @@ public final class EditorChromeHost implements AutoCloseable {
     public void endFrameAndRender() {
         requireInitialized();
         ImGui.render();
+        ui.dismiss = false;
         renderer.renderDrawData(ImGui.getDrawData());
+    }
+
+    /** Ends a frame whose drawing was cut short by an exception, wherever that was, without showing it. */
+    void abandonFrame() {
+        requireInitialized();
+        ImGuiIO io = ImGui.getIO();
+        io.setConfigErrorRecoveryEnableAssert(false);
+        ImGui.endFrame();
+        io.setConfigErrorRecoveryEnableAssert(STRICT);
+        ui.dismiss = false;
+    }
+
+    /** Where the panels are, a few seconds after they were moved; null when nothing has changed. */
+    String changedLayout() {
+        ImGuiIO io = ImGui.getIO();
+        if (!io.getWantSaveIniSettings()) return null;
+        io.setWantSaveIniSettings(false);
+        return layout();
+    }
+
+    String layout() { return ImGui.saveIniSettingsToMemory(); }
+
+    /** Whether the panels of one way of working have places, from this session or an earlier one. */
+    static boolean hasPanels(int dock) {
+        var node = imgui.internal.ImGui.dockBuilderGetNode(dock);
+        return node != null && node.isValidPtr();
     }
 
     public boolean wantsMouse() { return initialized && ImGui.getIO().getWantCaptureMouse(); }
@@ -185,14 +233,48 @@ public final class EditorChromeHost implements AutoCloseable {
         if (initialized) ImGui.getIO().addInputCharacter(codepoint);
     }
 
+    /**
+     * Lets go of everything that is held. A key or button that goes down here and comes up while a playtest or one of
+     * the engine's pages has the window would otherwise stay down for good.
+     */
+    public void letGo() {
+        if (!initialized) return;
+        ImGuiIO io = ImGui.getIO();
+        io.clearEventsQueue();
+        io.clearInputKeys();
+        io.clearInputMouse();
+        heldModifiers.clear();
+    }
+
     public void onFocus(boolean focused) {
         if (initialized) ImGui.getIO().addFocusEvent(focused);
+    }
+
+    /** Left and right Shift, Ctrl, Alt and Super, as far as they went down here. */
+    private final BitSet heldModifiers = new BitSet();
+
+    /**
+     * With the event of a modifier key itself, Linux windows report the modifiers from before it: none when Shift goes
+     * down, Shift when it comes up. Windows and macOS report those after it.
+     */
+    private int modifiers(int glfwKey, boolean down, int mods) {
+        if (glfwKey < GLFW_KEY_LEFT_SHIFT || glfwKey > GLFW_KEY_RIGHT_SUPER) return mods;
+        heldModifiers.set(glfwKey, down);
+        int other = glfwKey < GLFW_KEY_RIGHT_SHIFT ? glfwKey + 4 : glfwKey - 4;
+        int own = switch (Math.min(glfwKey, other)) {
+            case GLFW_KEY_LEFT_SHIFT -> GLFW_MOD_SHIFT;
+            case GLFW_KEY_LEFT_CONTROL -> GLFW_MOD_CONTROL;
+            case GLFW_KEY_LEFT_ALT -> GLFW_MOD_ALT;
+            default -> GLFW_MOD_SUPER;
+        };
+        return down || heldModifiers.get(other) ? mods | own : mods & ~own;
     }
 
     public void onKey(int glfwKey, int action, int mods) {
         if (!initialized || action == GLFW_REPEAT && glfwKey == GLFW_KEY_UNKNOWN) return;
         ImGuiIO io = ImGui.getIO();
         boolean down = action != GLFW_RELEASE;
+        mods = modifiers(glfwKey, down, mods);
         io.addKeyEvent(ImGuiKey.ImGuiMod_Ctrl, (mods & GLFW_MOD_CONTROL) != 0);
         io.addKeyEvent(ImGuiKey.ImGuiMod_Shift, (mods & GLFW_MOD_SHIFT) != 0);
         io.addKeyEvent(ImGuiKey.ImGuiMod_Alt, (mods & GLFW_MOD_ALT) != 0);
@@ -240,6 +322,7 @@ public final class EditorChromeHost implements AutoCloseable {
     public void close() {
         if (!initialized) return;
         initialized = false;
+        text.close();
         renderer.shutdown();
         ImGui.destroyContext();
     }

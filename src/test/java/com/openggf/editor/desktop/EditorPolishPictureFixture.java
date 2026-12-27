@@ -74,9 +74,7 @@ abstract class EditorPolishPictureFixture {
             graphics.bindRuntimeManagedReferences(editor.getCamera(), graphics.getFadeManager());
             controller.setSpawnEditMode(EditorSpawnEditMode.OBJECTS);
             controller.setWorldCursor(new EditorCursorState(monitor.x(), monitor.y())); controller.eyedropSpawnAtCursor();
-            editor.getCamera().setX((short) Math.max(0, monitor.x() - 112));
-            editor.getCamera().setY((short) Math.max(0, monitor.y() - 130));
-            editor.getCamera().captureRenderCopy();
+            look(editor.getCamera(), monitor);
             try (var cache = new EditorObjectPreviewCache()) {
                 cache.refresh(level, controller.objectPalette());
                 assertNotNull(cache.sprite(monitor), game + " monitor must have real ROM art");
@@ -97,7 +95,7 @@ abstract class EditorPolishPictureFixture {
                 public List<EditorCommandPalette.HostCommand> commands() { return List.of(); }
             };
             int objectCount = level.getObjects().size();
-            try (var chrome = new ImGuiEditorChrome()) {
+            try (var chrome = new ImGuiEditorChrome(new DesktopMemory(null), new FileWindows())) {
                 chrome.init(host, 1); chrome.setActive(true);
                 for (int i = 0; i < 5; i++) render(chrome, null, controller);
                 capture(game + "-desktop-palette");
@@ -122,6 +120,10 @@ abstract class EditorPolishPictureFixture {
                 controller.setWorldCursor(new EditorCursorState(monitor.x() + 80, monitor.y() - 40));
                 for (int i = 0; i < 3; i++) render(chrome, null, controller);
                 capture(game + "-desktop-rings");
+                if (game == GameId.S2) {
+                    window(chrome, controller, monitor);
+                    languages(chrome, controller, monitor);
+                }
             }
             try (var hud = new EditorHudRuntime()) {
                 hud.init(host, 1); assertTrue(hud.isAvailable()); hud.setActive(true);
@@ -167,6 +169,78 @@ abstract class EditorPolishPictureFixture {
             priorGraphics.setBatchingEnabled(priorBatching);
         }
     }
+    /** The level over the whole room, near and far, alone, and with every step of the tour. */
+    private static void window(ImGuiEditorChrome chrome, LevelEditorController controller,
+                               com.openggf.level.objects.ObjectSpawn monitor) throws Exception {
+        controller.setSpawnEditMode(EditorSpawnEditMode.TILES);
+        controller.setWorldCursor(new EditorCursorState(monitor.x(), monitor.y()));
+        for (int step : new int[] {0, 1, -2, -1}) {
+            for (; step > 0; step--) controller.canvasView().zoomIn();
+            for (; step < 0; step++) controller.canvasView().zoomOut();
+            look(chrome, controller, "zoom-" + controller.canvasView().zoomLabel());
+        }
+        controller.canvasView().resetZoom();
+        controller.canvasView().toggleFullView();
+        look(chrome, controller, "alone");
+        controller.canvasView().toggleFullView();
+        controller.setWorldCursor(new EditorCursorState(controller.currentLevel().getMap().getWidth() * controller.currentLevel().getBlockPixelSize() - 40, monitor.y()));
+        look(chrome, controller, "edge");
+        controller.setWorldCursor(new EditorCursorState(monitor.x(), monitor.y()));
+        // How far the tour is belongs to these pictures alone, not to whoever uses the editor on this computer.
+        var own = controller.projects();
+        var host = (com.openggf.editor.project.EditorProjectWorkspace.Host) java.lang.reflect.Proxy.newProxyInstance(EditorPolishPictureFixture.class.getClassLoader(),
+                new Class<?>[] {com.openggf.editor.project.EditorProjectWorkspace.Host.class}, (proxy, method, arguments) ->
+                        method.isDefault() ? java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, arguments) : null);
+        controller.setProjects(new com.openggf.editor.project.EditorProjectWorkspace(host, Path.of("target/editor-polish/projects"), Path.of("target/editor-polish/hub")));
+        var tour = controller.projects().tour();
+        try {
+            for (String tag : new String[] {"en", "de", "ja", "ar"}) {
+                com.openggf.i18n.DraftLanguage.select(tag);
+                tour.replay();
+                while (tour.isActive()) {
+                    controller.setSpawnEditMode(tour.currentStep().number() == 3 ? EditorSpawnEditMode.OBJECTS : EditorSpawnEditMode.TILES);
+                    look(chrome, controller, "tour-" + tag + "-" + tour.currentStep().number());
+                    tour.skipStep();
+                }
+                look(chrome, controller, "tour-" + tag + "-done");
+                tour.showCelebrationPreview();
+                look(chrome, controller, "tour-" + tag + "-news");
+                tour.dismissCelebration();
+            }
+            // The last words go away by themselves.
+            for (int i = 0; i < 340; i++) chrome.update(new InputHandler());
+        } finally {
+            controller.setProjects(own);
+            com.openggf.i18n.DraftLanguage.restore();
+        }
+    }
+    private static void look(com.openggf.camera.Camera camera, com.openggf.level.objects.ObjectSpawn monitor) {
+        camera.setX((short) Math.max(0, monitor.x() - 112));
+        camera.setY((short) Math.max(0, monitor.y() - 130));
+        camera.captureRenderCopy();
+    }
+    private static void look(ImGuiEditorChrome chrome, LevelEditorController controller, String name) throws Exception {
+        for (int i = 0; i < 4; i++) render(chrome, null, controller);
+        capture("window-" + name);
+    }
+    /** The same live window in every kind of script, at a common size and at a small one. */
+    private static void languages(ImGuiEditorChrome chrome, LevelEditorController controller,
+                                  com.openggf.level.objects.ObjectSpawn monitor) throws Exception {
+        try {
+            var tags = new java.util.ArrayList<>(com.openggf.i18n.DraftLanguage.PROOFS);
+            tags.addFirst("en");
+            for (String tag : tags) {
+                com.openggf.i18n.DraftLanguage.select(tag);
+                controller.setSpawnEditMode(EditorSpawnEditMode.OBJECTS);
+                controller.setWorldCursor(new EditorCursorState(monitor.x(), monitor.y())); controller.eyedropSpawnAtCursor();
+                for (int i = 0; i < 3; i++) render(chrome, null, controller);
+                capture("language-" + tag + "-objects");
+                controller.setSpawnEditMode(EditorSpawnEditMode.TILES);
+                for (int i = 0; i < 3; i++) render(chrome, null, controller);
+                capture("language-" + tag + "-terrain");
+            }
+        } finally { com.openggf.i18n.DraftLanguage.restore(); }
+    }
     private static void render(ImGuiEditorChrome desktop, EditorHudRuntime hud, LevelEditorController controller) {
         if (desktop != null) desktop.update(new InputHandler());
         else hud.update(new InputHandler());
@@ -178,13 +252,31 @@ abstract class EditorPolishPictureFixture {
         graphics.setViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
         glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
         graphics.setProjectionWidth(LW);
-        SessionManager.getCurrentEditorMode().getLevelManager().drawWithRenderOptions(null,
-                new LevelManager.LevelRenderOptions(false, false, false, false, false, false, false));
-        new EditorOverlayRenderer(controller, graphics).renderWorldSpaceOverlay();
-        var camera = SessionManager.getCurrentEditorMode().getCamera();
-        graphics.flushWithCamera(camera.getXCopy(), camera.getYCopy(), (short) LW, (short) LH);
+        level(desktop != null ? desktop.canvas() : hud.canvas(), controller);
         if (desktop != null) desktop.render(WIDTH, HEIGHT, WIDTH, HEIGHT);
         else hud.render(WIDTH, HEIGHT, WIDTH, HEIGHT);
+    }
+    private static final EditorCanvasCamera VIEW = new EditorCanvasCamera();
+    private static com.openggf.editor.render.EditorCanvasRenderPass canvas;
+    /** The level where the chrome wants it, drawn the way the engine does. */
+    private static void level(com.openggf.editor.EditorCanvasNavigation.Frame frame, LevelEditorController controller) {
+        if (canvas == null) canvas = new com.openggf.editor.render.EditorCanvasRenderPass();
+        var graphics = GameServices.graphics();
+        var mode = SessionManager.getCurrentEditorMode();
+        var camera = mode.getCamera();
+        VIEW.setFrame(controller, camera, frame);
+        VIEW.follow(controller, camera, true, false);
+        mode.setCursor(controller.worldCursor());
+        camera.captureRenderCopy();
+        mode.getLevelManager().processDirtyRegions();
+        var overlay = new EditorOverlayRenderer(controller, graphics);
+        canvas.renderLevel(graphics, mode.getLevelManager(), camera, controller.canvasView(), LW, LH, composed -> {
+            if (composed) mode.getLevelManager().drawCinematicWorld(mode.getSpriteManager());
+            else mode.getLevelManager().drawWithSpritePriority(mode.getSpriteManager());
+            overlay.renderWorldSpaceOverlay();
+            graphics.flushWithCamera(camera.getXCopy(), camera.getYCopy(), (short) LW, (short) LH);
+        });
+        glViewport(0, 0, WIDTH, HEIGHT);
     }
     /** Tool switches must retain the actual sprite pixels, even when the object hotbar is hidden. */
     private static void assertMonitorVisible(EditorHudRuntime hud, LevelEditorController controller,
@@ -201,15 +293,15 @@ abstract class EditorPolishPictureFixture {
                 glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, tex);
                 glReadPixels(0, 0, WIDTH, HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, frame);
                 assertEquals(GL_NO_ERROR, glGetError(), "ROM sprite/frame readback");
-                int[] viewport = hud.gameViewport(WIDTH, HEIGHT, WIDTH, HEIGHT, LW, LH);
-                int unit = viewport[2] / LW;
+                var place = hud.canvas();
+                int unit = place.scale();
                 var camera = SessionManager.getCurrentEditorMode().getCamera();
                 int compared = 0, matched = 0;
                 for (int y = 0; y < sprite.height(); y++) for (int x = 0; x < sprite.width(); x++) {
                     int at = (y * sprite.width() + x) * 4;
                     if ((tex.get(at + 3) & 255) != 255) continue;
-                    int sx = viewport[0] + (monitor.x() - camera.getXCopy() - sprite.originX() + x) * unit + unit / 2;
-                    int sy = viewport[1] + viewport[3] - (monitor.y() - camera.getYCopy() - sprite.originY() + y) * unit - unit / 2 - 1;
+                    int sx = place.x() + (monitor.x() - camera.getXCopy() - sprite.originX() + x) * unit + unit / 2;
+                    int sy = HEIGHT - place.y() - (monitor.y() - camera.getYCopy() - sprite.originY() + y) * unit - unit / 2 - 1;
                     int actual = (sy * WIDTH + sx) * 4;
                     compared++;
                     if (tex.get(at) == frame.get(actual) && tex.get(at + 1) == frame.get(actual + 1)
